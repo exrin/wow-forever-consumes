@@ -30,15 +30,11 @@ sub(r",\.\.\.\(window\.claude\?\.hot\?\.data\|\|\{\}\)", "")
 sub(r"window\.claude\?\.hot\?\.snapshot\?\.\(\(\)=>S\);\n", "")
 sub(r"addEventListener\('claude:export'.*?\}\);\n", "")
 sub(r"Your prices stay in this browser\.", "Your prices stay on this computer.")
-sub(r"Load your own scan below", "Load your own scan above")
-sub(r"or send Claude this whole message\.", "or share this whole message with whoever gave you the app.")
 sub(r"Checking whether this window can read your WoW folder…", "Looking for your scan…")
 sub(r'<button id="install" hidden>Install as app</button>', "")
 sub(r'<button id="findBtn" class="on" hidden>Find my scan files</button>',
     '<button id="findBtn">Search again</button><button id="chooseBtn">Choose WoW folder</button>')
 sub(r'<div id="pathWrap" hidden>.*?</div>\n', "")
-# The apply button remembers which file and realm it used, for automatic updates.
-sub(r"if\(files\.length\)\{S\.scanPath=.*?;save\(\)\}\}\);", "applied()});")
 sub(r"let DK=null,files=\[\].*?(?=renderPrices\(\);all\(\);\n\}\n</script>)",
     (out.parent / "desktop.js").read_text(encoding="utf-8"))
 left = re.findall(r".{30}claude.{30}", html, re.I)

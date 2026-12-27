@@ -14,9 +14,9 @@ It needs Windows 10 or 11, 64-bit. If Microsoft's WebView2 is missing, the app o
 
 1. Scan the auction house with the [Auctionator](https://www.curseforge.com/wow/addons/auctionator) addon, then type `/reload` so the game saves the scan.
 2. Open the app and pick your role. It looks for your scan in the usual places. If it can't find it, click **Choose WoW folder**.
-3. Check the realm and click **Use these prices**.
+3. Your scan loads by itself. If you play on more than one realm, check that the right one is picked.
 
-After that, new scans load by themselves within about 15 seconds of a `/reload` or logging out, or the next time you open the app.
+New scans load by themselves within about 15 seconds of a `/reload` or logging out, or the next time you open the app.
 
 ## What it touches
 
@@ -24,7 +24,7 @@ After that, new scans load by themselves within about 15 seconds of a `/reload` 
 - Your prices and lists are kept in `%LocalAppData%\RaidConsumablesCalculator`. Delete that folder to reset the app.
 - The app's own code doesn't upload anything or check for updates. Links open in your normal browser.
 
-Sample prices are used until you load a scan. Recipes were checked against Wowhead's WoW Forever pages in December 2026.
+Sample prices are only used until a scan is loaded. After that, anything your scan has no price for is marked, and you can type one in. Recipes were checked against Wowhead's WoW Forever pages in December 2026.
 
 ## Build
 

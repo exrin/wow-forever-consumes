@@ -2,7 +2,9 @@
 
 A small Windows app for World of Warcraft Forever. It works out what your raid consumables cost to craft or buy, using prices from your own Auctionator scan.
 
-## Install
+Use it in your browser at **https://exrin.github.io/wow-forever-consumes/**, where you pick your scan file yourself, or get the Windows app, which finds your scan and loads new ones by itself.
+
+## Install the Windows app
 
 1. Download `RaidConsumablesCalculator.exe` from the [latest release](https://github.com/exrin/wow-forever-consumes/releases/latest).
 2. Open it. There is nothing to install, so keep it wherever you like.
@@ -35,7 +37,7 @@ go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64
 GOOS=windows GOARCH=amd64 go build -tags desktop,production -trimpath -ldflags "-H windowsgui -s -w" -o RaidConsumablesCalculator.exe .
 ```
 
-`frontend/index.html` is generated from the web version of the calculator by `tools/sync-page.py`. Edit `frontend/desktop.js` for the desktop parts.
+`frontend/index.html` (the app) and `docs/index.html` (the website) are generated from one source page by `tools/sync-page.py`. Edit `frontend/desktop.js` for the desktop parts.
 
 To publish a version, create a release on GitHub with a new tag such as `v1.0.1`. GitHub then builds the app, tests it and attaches it to that release.
 

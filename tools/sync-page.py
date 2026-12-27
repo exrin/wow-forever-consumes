@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Rebuild frontend/index.html from the web version of the calculator.
+"""Rebuild the app page and the website from the source page.
 
 usage: python tools/sync-page.py path/to/consumables-calculator.html
 
-The catalog, recipes and layout come from the web page. This swaps the parts
-that touch the computer for frontend/desktop.js. Every replacement must match,
-so a change to the web page that breaks one stops here instead of shipping.
+Writes frontend/index.html for the Windows app, with frontend/desktop.js in
+place of the parts that touch the computer, and docs/index.html for GitHub
+Pages, where people pick their scan file themselves. Every replacement must
+match, so a source change that breaks one stops here instead of shipping.
 """
 import pathlib
 import re
+import shutil
 import sys
 
-out = pathlib.Path(__file__).resolve().parent.parent / "frontend" / "index.html"
+root = pathlib.Path(__file__).resolve().parent.parent
+RELEASE = "https://github.com/exrin/wow-forever-consumes/releases/latest"
 html = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
 
 
@@ -29,6 +32,20 @@ sub(r'<link href="https://fonts\.googleapis\.com[^>]*>', '<link rel="stylesheet"
 sub(r",\.\.\.\(window\.claude\?\.hot\?\.data\|\|\{\}\)", "")
 sub(r"window\.claude\?\.hot\?\.snapshot\?\.\(\(\)=>S\);\n", "")
 sub(r"addEventListener\('claude:export'.*?\}\);\n", "")
+shared = html
+
+
+def save(folder):
+    left = re.findall(r".{30}claude.{30}", html, re.I)
+    if left:
+        sys.exit(f"{folder} still mentions Claude: {left}")
+    out = root / folder / "index.html"
+    out.parent.mkdir(exist_ok=True)
+    out.write_text(html, encoding="utf-8", newline="\n")
+    print(f"wrote {out} ({len(html)} characters)")
+
+
+# The Windows app
 sub(r"Your prices stay in this browser\.", "Your prices stay on this computer.")
 sub(r"Checking whether this window can read your WoW folder…", "Looking for your scan…")
 sub(r'<button id="install" hidden>Install as app</button>', "")
@@ -36,9 +53,22 @@ sub(r'<button id="findBtn" class="on" hidden>Find my scan files</button>',
     '<button id="findBtn">Search again</button><button id="chooseBtn">Choose WoW folder</button>')
 sub(r'<div id="pathWrap" hidden>.*?</div>\n', "")
 sub(r"let DK=null,files=\[\].*?(?=renderPrices\(\);all\(\);\n\}\n</script>)",
-    (out.parent / "desktop.js").read_text(encoding="utf-8"))
-left = re.findall(r".{30}claude.{30}", html, re.I)
-if left:
-    sys.exit(f"still mentions Claude: {left}")
-out.write_text(html, encoding="utf-8", newline="\n")
-print(f"wrote {out} ({len(html)} characters)")
+    (root / "frontend" / "desktop.js").read_text(encoding="utf-8"))
+save("frontend")
+
+# The website
+html = shared
+summary = "Work out what your WoW Forever raid consumables cost to craft or buy, using prices from your own Auctionator scan."
+sub(r"<title>", f'''<meta name="description" content="{summary}">
+<meta property="og:title" content="Raid consumables calculator">
+<meta property="og:description" content="{summary}">
+<title>''')
+sub(r"(?<=shopping list for raid night\.)</p>",
+    f'</p>\n<p>On Windows, you can also <a href="{RELEASE}">download the app</a>. It finds your scan and loads new ones by itself.</p>')
+sub(r"\.foot a\{", ".foot a,.top a{")
+sub(r'<div id="auto".*?</div></div>\n(?=<label for="file">)', "")
+sub(r"Or pick the file yourself", "Pick your Auctionator.lua")
+sub(r"let DK=null,files=\[\].*?(?=renderPrices\(\);all\(\);\n\}\n</script>)", "")
+save("docs")
+shutil.copytree(root / "frontend" / "fonts", root / "docs" / "fonts", dirs_exist_ok=True)
+(root / "docs" / ".nojekyll").touch()

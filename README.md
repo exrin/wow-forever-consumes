@@ -37,6 +37,6 @@ GOOS=windows GOARCH=amd64 go build -tags desktop,production -trimpath -ldflags "
 
 `frontend/index.html` is generated from the web version of the calculator by `tools/sync-page.py`. Edit `frontend/desktop.js` for the desktop parts.
 
-To publish a version, push a tag such as `v1.0.1`. GitHub builds the app, tests it and attaches it to a release.
+To publish a version, create a release on GitHub with a new tag such as `v1.0.1`. GitHub then builds the app, tests it and attaches it to that release.
 
 This is a fan project. It is not affiliated with Blizzard Entertainment, Wowhead or Auctionator.

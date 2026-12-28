@@ -16,8 +16,9 @@ import (
 
 // App holds the functions the page can call.
 type App struct {
-	ctx   context.Context
-	scans Scans
+	ctx    context.Context
+	scans  Scans
+	market Market
 }
 
 // FindScans searches the usual install folders, and folder first if it is set.
@@ -34,6 +35,9 @@ func (a *App) ReadScan(path string) ([]byte, error) { return a.scans.Read(path) 
 // ReadTSM returns the TradeSkillMaster data saved next to a found scan.
 func (a *App) ReadTSM(path string) ([]byte, error) { return a.scans.ReadTSM(path) }
 
+// ReadMarket returns one of TradeSkillMaster's public price files.
+func (a *App) ReadMarket(path string) ([]byte, error) { return a.market.Read(path) }
+
 // ChooseFolder asks for the World of Warcraft folder. Empty means cancelled.
 func (a *App) ChooseFolder() (string, error) {
 	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose your World of Warcraft folder"})
@@ -44,7 +48,7 @@ func main() {
 	if dir, err := os.UserCacheDir(); err == nil { // %LocalAppData%
 		data = filepath.Join(dir, dataFolder)
 	}
-	app := &App{}
+	app := &App{market: Market{Dir: filepath.Join(data, "tsm"), Site: marketSite}}
 	err := wails.Run(&options.App{
 		Title:     appTitle,
 		Width:     1280,

@@ -26,34 +26,44 @@
 <div><label for="spec">Specialization</label><select id="spec"><option value="">None</option><option value="goblin">Goblin</option><option value="gnome">Gnomish</option></select></div>
 <div><label for="hours">AFK session (hours)</label><input id="hours" type="number" min="0.25" step="0.25" inputmode="decimal"></div>
 <div><label for="cut">Auction house cut (%)</label><input id="cut" type="number" min="0" max="50" step="0.5" inputmode="decimal"></div>
+<div><label for="budget">Gold I can spend</label><input id="budget" type="number" min="0" step="any" inputmode="decimal" placeholder="No limit"></div>
+<div><label for="share">My share of a day's sales (%)</label><input id="share" type="number" min="1" max="100" inputmode="numeric"></div>
+<div class="wide"><label for="region">Region</label><select id="region"><option value="us">US</option><option value="eu">Europe</option></select></div>
+<div class="wide"><label for="basis">Selling price to count on</label><select id="basis">
+<option value="safe">The lowest of today's, usual and average sale price</option>
+<option value="scan">Today's price</option></select></div>
 <div class="wide"><label for="parts">Parts like blasting powder</label><select id="parts">
 <option value="best">Whichever earns more per hour</option>
 <option value="buy">Buy them, so it is one craft on repeat</option>
 <option value="make">Make them from raw materials</option></select></div>
 </div>
 <p class="sub" id="knownMsg"></p>
+<p class="sub" id="marketMsg"></p>
 <details id="scanBox" open><summary>Scan file</summary>
 <div id="auto" hidden><p class="sub" id="autoMsg"></p>
 <div class="acts"><button id="findBtn">Search again</button><button id="chooseBtn">Choose WoW folder</button></div>
 <div id="scanWrap" hidden><label for="scanFile">Scan file</label><select id="scanFile"></select></div></div>
-<label for="file">Pick Auctionator.lua, and TradeSkillMaster.lua too if you have it</label>
-<input id="file" type="file" accept=".lua" multiple>
+<label for="file">Pick Auctionator.lua. You can add TradeSkillMaster.lua and TSM's price files too</label>
+<input id="file" type="file" accept=".lua,.csv" multiple>
 <div id="realmWrap" hidden><label for="realm">Realm and faction</label><select id="realm"></select></div>
 <p class="sub">Scan the auction house with Auctionator, then type /reload so the game saves it. The files are in World of Warcraft\_forever_\WTF\Account\YOURACCOUNT\SavedVariables. They are read on your computer and never uploaded.</p>
+<p class="sub" id="csvHelp">To see sales, download TSM's free <a id="csvRegion">region file</a> and <a id="csvRealm">auction house file</a> and pick them here with your scan.</p>
 </details>
 </div>
 </div></section>
 
 <section class="band line"><div class="wrap">
-<div class="sum"><div><h2>All crafts</h2><p class="sub">Click a craft for its materials and shopping list. Profit is after the auction house cut.</p></div>
-<label class="check"><input id="learn" type="checkbox"> Show recipes I don't know yet</label></div>
-<div class="scroll"><table id="rank"><thead><tr><th>Craft</th><th class="n">Gold per hour</th><th class="n">Profit per craft</th><th class="n">Time per craft</th><th class="n">Materials</th><th class="n">Sells for</th><th class="n">Listed</th></tr></thead><tbody></tbody></table></div>
+<div class="sum"><div><h2>All crafts</h2><p class="sub">Click a craft for its materials, price history and shopping list. Estimated profit is for one session, held back by your gold, the materials for sale and how many you could sell.</p></div>
+<div class="tools"><div><label for="sort">Sort by</label><select id="sort"><option value="profit">Estimated profit</option><option value="hour">Gold per hour on paper</option><option value="return">Return on gold spent</option></select></div>
+<label class="check"><input id="learn" type="checkbox"> Show recipes I don't know yet</label></div></div>
+<div class="scroll"><table id="rank"><thead><tr><th>Craft</th><th class="n">Estimated profit</th><th>Crafts, and what limits it</th><th class="n">Upfront gold</th><th class="n">Return</th><th class="n">Per hour on paper</th><th class="n">Price vs usual</th><th class="n">Sold per day</th></tr></thead><tbody></tbody></table></div>
 <details id="gaps" class="gaps"><summary></summary><ul></ul></details>
 </div></section>
 </main>
 
 <footer class="band foot line"><div class="wrap">
-<p>Gold per hour assumes everything sells at the scan's lowest price. Selling a lot can push that price down, and buying a lot can push material prices up. Listing deposits aren't counted. Time is crafting only, not buying, mailing or posting.</p>
+<p><a href="https://tradeskillmaster.com">Pricing data from TradeSkillMaster</a>. Sales per day, sale rate and average sale price are averages across every WoW Forever auction house in your region, so yours can differ. Your share of a day's sales is a guess you can change. Without TSM data, the estimate uses the same share of the usual listings. Test a craft with a small batch before you spend a lot.</p>
+<p>Gold per hour on paper assumes you craft nonstop and everything sells. Buying a lot can push material prices up. Listing deposits aren't counted. Time is crafting only, not buying, mailing or posting.</p>
 <p>Recipes and craft times come from <a href="https://www.wowhead.com/forever/spells/professions/engineering">Wowhead's WoW Forever pages</a>, December 2026. Also here: the <a id="other" href="../">raid consumables calculator</a>. This is a fan project, not affiliated with Blizzard Entertainment, Wowhead or Auctionator.</p>
 </div></footer>
 <script src="data.js"></script>

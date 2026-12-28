@@ -34,6 +34,7 @@ details label{margin-top:12px}
 .warn{background:color-mix(in srgb,var(--gold) 18%,transparent);border-color:var(--gold)}
 .ok{background:color-mix(in srgb,var(--herb) 15%,transparent);border-color:var(--herb)}
 .sum{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:end;justify-content:space-between;margin-bottom:10px}
+.tools{display:flex;gap:10px 18px;flex-wrap:wrap;align-items:end}
 .scroll{overflow-x:auto}
 table{border-collapse:collapse;width:100%}
 th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
@@ -51,7 +52,7 @@ th{font-size:13px;color:var(--mute);font-weight:600}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:8px 28px}
 .cols h3{margin-top:4px}
 .edit{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin-top:14px}
-.edit input{width:130px}
+.edit input[type=number]{width:130px}
 .gaps li{margin:4px 0}
 .foot{color:var(--mute);font-size:14px}
 [hidden]{display:none!important}
@@ -61,5 +62,5 @@ th{font-size:13px;color:var(--mute);font-weight:600}
 #rank tr.row{display:grid;grid-template-columns:1fr 1fr;gap:2px 14px;padding:10px 0;border-bottom:1px solid var(--line)}
 #rank tr.row td{border:0;padding:0;text-align:left;font-size:14px}
 #rank tr.row td:first-child{grid-column:1/-1;font-size:16px}
-#rank tr.row td.n::before{content:attr(data-l) ' ';color:var(--mute)}
+#rank tr.row td[data-l]::before{content:attr(data-l) ' ';color:var(--mute)}
 #rank tr.detail,#rank tr.detail>td{display:block}}

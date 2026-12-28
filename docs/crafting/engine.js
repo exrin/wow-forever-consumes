@@ -6,8 +6,9 @@
 // the plan with the highest gold per hour.
 
 // opts: recipes, price(id) -> copper or null, canMake(recipe) -> bool, seconds(recipe) -> number or null,
-//       cut (auction house cut, 0.05), parts: 'best' | 'buy' | 'make'
+//       salePrice(id) (what the finished item sells for, price(id) if left out), cut (auction house cut, 0.05), parts: 'best' | 'buy' | 'make'
 function crafting(opts) {
+  const salePrice = opts.salePrice || opts.price;
   const byItem = new Map(opts.recipes.map(r => [r.item, r]));
 
   // Cost of one of an item when an hour is worth `rate` per second.
@@ -41,14 +42,14 @@ function crafting(opts) {
   function planAt(r, rate) {
     const c = make(r, rate, 0);
     if (!c) return null;
-    const sale = opts.price(r.item) * r.makes * (1 - opts.cut);
+    const sale = salePrice(r.item) * r.makes * (1 - opts.cut);
     const profit = sale - c.money;
     return { recipe: r, sale, cost: c.money, profit, seconds: c.time, perHour: profit / c.time * 3600, mats: c.mats };
   }
 
   // null when a price or the craft time is missing. missing() says which.
   function bestPlan(r) {
-    if (opts.price(r.item) == null || opts.seconds(r) == null) return null;
+    if (salePrice(r.item) == null || opts.seconds(r) == null) return null;
     let plan = planAt(r, 0);
     for (let i = 0; plan && i < 50; i++) {
       const next = planAt(r, Math.max(0, plan.perHour / 3600));
@@ -61,7 +62,7 @@ function crafting(opts) {
   function missing(r) {
     const out = [];
     if (opts.seconds(r) == null) out.push({ what: 'time' });
-    if (opts.price(r.item) == null) out.push({ what: 'price', id: r.item });
+    if (salePrice(r.item) == null) out.push({ what: 'price', id: r.item });
     for (const m of r.mats) if (!part(m.id, 0, 0)) out.push({ what: 'price', id: m.id });
     return out;
   }
@@ -94,4 +95,16 @@ function session(plan, crafts) {
   };
 }
 
-if (typeof module !== 'undefined') module.exports = { crafting, session };
+// How many crafts are realistic, and what stops there being more. have(id) is how many of a material can be
+// bought and sellable is how many finished items can be sold. null means no known limit.
+function limit(plan, { seconds, budget, have, sellable }) {
+  let best = { crafts: Math.floor(seconds / plan.seconds), by: 'time' };
+  const cap = (crafts, by, id) => { if (crafts < best.crafts) best = { crafts: Math.max(0, Math.floor(crafts + 1e-6)), by, id }; };
+  if (budget != null && plan.cost > 0) cap(budget / plan.cost, 'budget');
+  // Work out what 1,000 crafts need, so parts that come several at a time are shared out.
+  for (const b of session(plan, 1000).buy) if (have(b.id) != null) cap(have(b.id) / b.qty * 1000, 'materials', b.id);
+  if (sellable != null) cap(Math.max(1, sellable / plan.recipe.makes), 'sales');
+  return { ...best, profit: best.crafts * plan.profit, upfront: best.crafts * plan.cost, seconds: best.crafts * plan.seconds };
+}
+
+if (typeof module !== 'undefined') module.exports = { crafting, session, limit };

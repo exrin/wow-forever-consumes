@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { RECIPES, MATERIALS } = require('../docs/crafting/data.js');
-const { crafting, session } = require('../docs/crafting/engine.js');
-const { readAuctionator, readTSM } = require('../docs/crafting/scan.js');
+const { crafting, session, limit } = require('../docs/crafting/engine.js');
+const { readAuctionator, readTSM, readMarket } = require('../docs/crafting/scan.js');
 
 const setup = (prices, extra) => crafting({ recipes: RECIPES, price: id => prices[id] ?? null, seconds: r => r.seconds, canMake: () => true, cut: 0.05, parts: 'best', ...extra });
 const recipe = name => RECIPES.find(r => r.name === name);
@@ -50,6 +50,19 @@ test('the shopping list follows made parts down to raw materials', () => {
   assert.equal(s.make[0].crafts, 10);
 });
 
+test('a session stops at the tightest limit', () => {
+  // Bought parts: 1 powder (300) + 1 silk (100) make 2, profit 1500, 8 seconds.
+  const p = setup({ 10507: 1000, 10505: 300, 4306: 100 }, { parts: 'buy' }).bestPlan(recipe('Solid Dynamite'));
+  const run = o => { const r = limit(p, { seconds: 3600, budget: null, have: () => null, sellable: null, ...o }); return [r.crafts, r.by]; };
+  assert.deepEqual(run({}), [450, 'time']);
+  assert.deepEqual(run({ budget: 4000 }), [10, 'budget']);
+  assert.deepEqual(run({ have: id => id === 4306 ? 30 : 900 }), [30, 'materials']);
+  assert.deepEqual(run({ have: () => 0 }), [0, 'materials']);
+  assert.deepEqual(run({ budget: 40000, sellable: 50 }), [25, 'sales']);
+  const r = limit(p, { seconds: 3600, budget: 4000, have: () => null, sellable: null });
+  assert.deepEqual([r.upfront, r.profit, r.seconds], [4000, 15000, 80]);
+});
+
 test('reads plain and packed Auctionator realms', () => {
   // {"10507": {"m": 1000}} in CBOR, with byte string keys as the addon writes them.
   const packed = '\\161\\069' + '10507' + '\\161\\065m\\025\\003\\232';
@@ -61,6 +74,7 @@ test('reads plain and packed Auctionator realms', () => {
   const r = readAuctionator(lua);
   const silk = r.A.items.get(4306);
   assert.deepEqual([silk.price, silk.listed, silk.usual, silk.day], [120, 44, 100, 2500]);
+  assert.deepEqual([silk.usualListed, silk.history.length, silk.history[1].price], [44, 4, 90]);
   assert.equal(r.A.day, 2500);
   assert.equal(r.A.items.get(7912).day, 2490);
   assert.equal(r.B.items.get(10507).price, 1000);
@@ -74,4 +88,13 @@ test('reads known recipes and skill from TSM', () => {
   const [c, ...rest] = readTSM(lua);
   assert.equal(rest.length, 0);
   assert.deepEqual([c.name, c.skill, [...c.spells]], ['Ann', 290, [12586]]);
+});
+
+test('reads TSM price files, even with commas in a name', () => {
+  const m = readMarket('itemId,name,marketValue,historical,avgSalePrice,saleRate,soldPerDay,updatedAt\n16006,Delicate Arcanite Converter,279794,378900,375250,0.425,10.413,2026-12-26T08:51:06Z\n5,"A, B",1,2,3,0.5,4,2026-12-25T08:51:06Z\n');
+  assert.equal(m.kind, 'region');
+  assert.equal(m.updated, '2026-12-26T08:51:06Z');
+  assert.deepEqual([m.items.get(16006).soldPerDay, m.items.get(5).marketValue], [10.413, 1]);
+  assert.equal(readMarket('itemId,name,marketValue,minBuyout,recent,historical,updatedAt\n1,A,1,2,3,4,x').kind, 'realm');
+  assert.equal(readMarket('AUCTIONATOR_PRICE_DATABASE = {}'), null);
 });

@@ -38,7 +38,7 @@ function unpackRealm(raw,depth=0){if(depth>4)return {};
   if(!raw||typeof raw!=='object')return {};
   if(raw.serialized||typeof raw[1]==='string'){const out={};for(let k=1;raw[k]!=null;k++)Object.assign(out,typeof raw[k]==='object'&&!raw[k].serialized&&typeof raw[k][1]!=='string'?raw[k]:unpackRealm(raw[k],depth+1));return out}
   return raw}
-// Reads every realm in Auctionator.lua: {realm: {items: Map(id -> {price, listed, day, usual}), day}}.
+// Reads every realm in Auctionator.lua: {realm: {items: Map(id -> {price, listed, day, usual, usualListed, history}), day}}.
 // Auctionator keeps m = the lowest price at the last scan, and for each day h/l = the highest and lowest
 // of those prices and a = how many were listed. Days count from its own start date.
 function readAuctionator(txt){const db=parseLua(txt).AUCTIONATOR_PRICE_DATABASE;if(!db)return null;const realms={};
@@ -50,11 +50,12 @@ function readAuctionator(txt){const db=parseLua(txt).AUCTIONATOR_PRICE_DATABASE;
       const price=typeof e==='number'?e:+e?.m;if(!(price>0))continue;
       const high=e?.h||{},low=e?.l||{},listed=e?.a||{};
       const days=Object.keys(high).map(Number).filter(d=>d>0).sort((a,b)=>b-a),day=days[0]||0;
-      const past=days.slice(1,15).map(d=>+(low[d]??high[d])).filter(p=>p>0).sort((a,b)=>a-b);
+      const history=days.slice(0,15).map(d=>({day:d,price:+(low[d]??high[d]),listed:listed[d]==null?null:+listed[d]})).filter(x=>x.price>0);
+      const middle=a=>{a.sort((x,y)=>x-y);return a[a.length>>1]},past=history.filter(x=>x.day!==day).map(x=>x.price),counts=history.map(x=>x.listed).filter(x=>x!=null);
       newest=Math.max(newest,day);
       // Gear can also be filed by item level or suffix. The plain item wins, then the cheapest.
       const plain=/^(i:)?\d+$/.test(key),had=items.get(+id);if(had&&!plain&&(had.plain||had.price<=price))continue;
-      items.set(+id,{plain,price,day,listed:listed[day]==null?null:+listed[day],usual:past.length>2?past[past.length>>1]:null})}
+      items.set(+id,{plain,price,day,listed:listed[day]==null?null:+listed[day],usual:past.length>2?middle(past):null,usualListed:counts.length?middle(counts):null,history})}
     if(items.size)realms[realm]={items,day:newest}}
   return realms}
 // Reads characters from TradeSkillMaster.lua, if TSM is installed: engineering skill and the recipes
@@ -71,7 +72,17 @@ function readTSM(txt){const db=parseLua(txt).TradeSkillMasterDB;if(!db)return []
       if(scope==='s'){const[name,,...realm]=where.split(' - ');one(name,realm.join(' - '),v)}
       else for(const[name,profs]of Object.entries(v))one(name,where.replace(/^\w+ - /,''),profs)}}
   return Object.values(chars).filter(c=>c.skill||c.spells.size)}
+// Reads one of TradeSkillMaster's public price files. The region file has sales and the realm file has prices.
+function readMarket(txt){const lines=txt.trim().split(/\r?\n/),head=lines[0].split(',');
+  if(head[0]!=='itemId'||head[1]!=='name')return null;
+  const items=new Map();let updated='';
+  for(const line of lines.slice(1)){const c=line.split(','),row={},id=+c[0];if(!id)continue;
+    // Names can hold commas, so count the columns from the end.
+    for(let k=2;k<head.length;k++)row[head[k]]=c[c.length-head.length+k];
+    if(row.updatedAt>updated)updated=row.updatedAt;
+    delete row.updatedAt;for(const k in row)row[k]=+row[k];items.set(id,row)}
+  return {kind:head.includes('soldPerDay')?'region':'realm',items,updated}}
 // Files are read as raw bytes (one char per byte) because Auctionator's packed data is binary.
 async function bytesOf(x){const a=x instanceof Uint8Array?x:new Uint8Array(x);let s='';for(let j=0;j<a.length;j+=32768)s+=String.fromCharCode.apply(null,a.subarray(j,j+32768));return s}
 
-if(typeof module!=='undefined')module.exports={parseLua,cbor,readAuctionator,readTSM,bytesOf};
+if(typeof module!=='undefined')module.exports={parseLua,cbor,readAuctionator,readTSM,readMarket,bytesOf};

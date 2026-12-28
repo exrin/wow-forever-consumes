@@ -4,12 +4,15 @@ const KEY = 'afkcraft-v1';
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
 // known holds the schematics ticked by hand. price (copper) and time (seconds) hold typed corrections.
-const S = { skill: 300, spec: '', hours: 2, cut: 5, parts: 'best', learn: false, known: {}, price: {}, time: {}, ...saved };
+const S = { skill: 300, spec: '', hours: 2, cut: 5, parts: 'best', budget: '', share: 25, region: 'us', basis: 'safe', sort: 'profit', learn: false, known: {}, price: {}, time: {}, ...saved };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 
 const byItem = new Map(RECIPES.map(r => [r.item, r]));
 const nameOf = id => byItem.get(id)?.name || MATERIALS[id] || 'Item ' + id;
-let realms = {}, scan = null, scanName = '', scanSaved = 0, chars = [], open = null;
+let fromFile = false;
+const App = window.go?.main?.App;
+const unbase64 = s => Uint8Array.from(atob(s || ''), c => c.charCodeAt(0));
+let market = {}, realms = {}, scan = null, scanName = '', scanSaved = 0, chars = [], open = null;
 
 function money(copper) {
   if (copper == null) return '–';
@@ -35,17 +38,54 @@ function price(id) {
 }
 const seconds = r => S.time[r.spell] ?? r.seconds;
 const listed = id => scan?.items.get(id)?.listed;
-const math = parts => crafting({ recipes: RECIPES, price, seconds, canMake: knows, cut: (+S.cut || 0) / 100, parts });
-const craftsIn = plan => Math.max(1, Math.floor((+S.hours || 1) * 3600 / plan.seconds));
+const sales = id => market.region?.items.get(id);
+const usualOf = id => market.realm?.items.get(id)?.marketValue || scan?.items.get(id)?.usual || null;
+// What a finished item is expected to sell for. Today's price can be a spike, so by default the usual price
+// and what buyers paid on average cap it.
+function salePrice(id) {
+  const p = price(id);
+  if (p == null || S.price[id] != null || S.basis !== 'safe') return p;
+  return Math.min(p, usualOf(id) || p, sales(id)?.avgSalePrice || p);
+}
+const math = (parts, prices = { price, salePrice }) => crafting({ recipes: RECIPES, ...prices, seconds, canMake: knows, cut: (+S.cut || 0) / 100, parts });
+const usualPrice = id => S.price[id] ?? VENDOR[id] ?? usualOf(id) ?? price(id);
+const sessionOf = plan => {
+  const id = plan.recipe.item, volume = market.region ? sales(id)?.soldPerDay || 0 : scan.items.get(id)?.usualListed;
+  return limit(plan, {
+    seconds: (+S.hours || 1) * 3600,
+    budget: +S.budget > 0 ? S.budget * 10000 : null,
+    have: id => VENDOR[id] != null ? null : listed(id),
+    sellable: volume == null ? null : volume * S.share / 100,
+  });
+};
+// The fastest plan can run out of a part that hardly anyone sells, so compare the ways of getting parts.
+function choose(r, maths) {
+  let top = null;
+  for (const m of maths) {
+    const plan = m.bestPlan(r);
+    if (!plan) continue;
+    const run = sessionOf(plan);
+    if (!top || run.profit > top.run.profit) top = { plan, run };
+  }
+  return top;
+}
+const LIMITS = { time: () => 'your time', budget: () => 'your gold', sales: () => 'likely sales', materials: run => `${nameOf(run.id)} for sale` };
+const limitText = run => LIMITS[run.by](run);
+const percent = x => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(Math.round(x * 100)).toLocaleString()}%`;
 
 // Reasons not to trust a craft's gold per hour.
-function cautions(plan) {
+function cautions(plan, usualMath) {
   const out = [], x = scan.items.get(plan.recipe.item);
   if (S.price[plan.recipe.item] == null && x) {
     if (scan.day && x.day && x.day < scan.day) out.push([`Not listed for ${scan.day - x.day}d`, 'It was not on the auction house in your last scan. This is its last known price.']);
-    if (x.usual && x.price > x.usual * 1.5) out.push(['Price is high', `It usually sells for about ${money(x.usual)}.`]);
+    const usual = usualOf(plan.recipe.item);
+    if (usual && x.price > usual * 1.5) out.push(['Price is high', `It is usually listed for about ${money(usual)}.`]);
     if (x.listed != null && x.listed < 3 && x.day === scan.day) out.push([`Only ${x.listed} listed`, 'One seller can set any price.']);
   }
+  const sold = sales(plan.recipe.item);
+  if (market.region && !(sold?.soldPerDay >= 1)) out.push(['Rarely sells', 'TSM sees less than one sale a day per auction house.']);
+  const steady = usualMath.bestPlan(plan.recipe);
+  if (plan.profit > 0 && steady && steady.profit <= 0) out.push(['May not last', 'It loses money at the usual prices of the item and its materials.']);
   for (const m of flat(plan.mats)) {
     const y = scan.items.get(m.id);
     if (S.price[m.id] != null || VENDOR[m.id] != null || !y) continue;
@@ -65,30 +105,35 @@ function render() {
   $('char').innerHTML = '<option value="">Set by hand</option>' + chars.map(c => `<option value="${esc(c.name + '|' + c.realm)}">${esc(c.name)}${c.skill ? `, engineering ${c.skill}` : ''}</option>`).join('');
   $('char').value = char() ? S.char : '';
   $('skill').value = skill(); $('skill').disabled = !!char()?.skill;
-  for (const k of ['spec', 'hours', 'cut', 'parts']) if (document.activeElement !== $(k)) $(k).value = S[k];
+  for (const k of ['spec', 'hours', 'cut', 'parts', 'budget', 'share', 'basis', 'sort', 'region']) if (document.activeElement !== $(k)) $(k).value = S[k];
   $('learn').checked = S.learn;
   const c = char();
   $('knownMsg').textContent = c?.spells.size
     ? `Engineering recipes TSM lists for ${c.name}: ${c.spells.size}.`
     : 'Trainer recipes up to your skill count as known. For schematics, turn on "Show recipes I don\'t know yet" below and tick the ones you have.';
+  const dated = m => new Date(m.updated).toLocaleDateString();
+  $('marketMsg').textContent = market.region ? `TSM sales data from ${dated(market.region)}${market.realm ? ` and auction house prices from ${dated(market.realm)}` : ''}.` : 'No TSM sales data loaded, so the app can\'t tell how fast things sell.';
   if (!scan) {
     $('best').innerHTML = '<h2>Best craft right now</h2><p class="sub">Your answer shows here once a scan is loaded.</p>';
-    $('rank').tBodies[0].innerHTML = '<tr><td colspan="7" class="sub">No scan loaded.</td></tr>';
+    $('rank').tBodies[0].innerHTML = '<tr><td colspan="8" class="sub">No scan loaded.</td></tr>';
     $('gaps').hidden = true;
     return;
   }
-  const m = math(S.parts), rows = [], gaps = [];
+  const maths = (S.parts === 'best' ? ['best', 'buy', 'make'] : [S.parts]).map(parts => math(parts));
+  const usualMath = math(S.parts, { price: usualPrice }), rows = [], gaps = [];
   let better = null;
   for (const r of RECIPES) {
-    const known = knows(r), plan = m.bestPlan(r);
-    if (!known && plan && !cautions(plan).length && plan.perHour > (better?.perHour || 0)) better = plan;
+    const known = knows(r), pick = choose(r, maths);
+    if (pick) pick.cautions = cautions(pick.plan, usualMath);
+    if (!known && pick && !pick.cautions.length && pick.run.profit > (better?.run.profit || 0)) better = pick;
     if (!known && !S.learn) continue;
-    if (plan) rows.push({ plan, known, cautions: cautions(plan) });
-    else gaps.push({ r, missing: m.missing(r) });
+    if (pick) rows.push({ ...pick, known });
+    else gaps.push({ r, missing: maths[0].missing(r) });
   }
-  rows.sort((a, b) => b.plan.perHour - a.plan.perHour);
+  const order = { profit: x => x.run.profit, hour: x => x.plan.perHour, return: x => x.plan.profit / x.plan.cost }[S.sort] || (x => x.run.profit);
+  rows.sort((a, b) => order(b) - order(a) || b.plan.perHour - a.plan.perHour);
   renderBest(rows.filter(x => x.known), better);
-  $('rank').tBodies[0].innerHTML = rows.map(rowHtml).join('') || '<tr><td colspan="7" class="sub">None of your crafts have prices in this scan.</td></tr>';
+  $('rank').tBodies[0].innerHTML = rows.map(rowHtml).join('') || '<tr><td colspan="8" class="sub">None of your crafts have prices in this scan.</td></tr>';
   $('gaps').hidden = !gaps.length;
   $('gaps').querySelector('summary').textContent = `${gaps.length} not ranked, because something is missing`;
   $('gaps').querySelector('ul').innerHTML = gaps.map(({ r, missing }) => `<li>${esc(r.name)}: ${missing.map(x => x.what === 'time'
@@ -97,54 +142,68 @@ function render() {
 }
 
 function renderBest(rows, better) {
-  const paying = rows.filter(x => x.plan.perHour > 0), top = paying.find(x => !x.cautions.length) || paying[0];
+  const paying = rows.filter(x => x.run.profit > 0).sort((a, b) => b.run.profit - a.run.profit);
+  const top = paying.find(x => !x.cautions.length) || paying[0];
   if (!top) {
-    $('best').innerHTML = '<h2>Best craft right now</h2><p>Nothing you can craft makes a profit at these prices.</p>';
+    $('best').innerHTML = '<h2>Best craft right now</h2><p>Nothing you can craft makes a profit at these prices and limits.</p>';
     return;
   }
-  const p = top.plan, n = craftsIn(p), risky = paying[0] !== top ? paying[0] : null;
-  $('best').innerHTML = `<h2>Best craft right now</h2><div class="big">${money(p.perHour)} per hour</div>
+  const { plan: p, run } = top, risky = paying[0] !== top ? paying[0] : null;
+  $('best').innerHTML = `<h2>Best craft right now</h2><div class="big">${money(run.profit)} profit</div>
 <p><b>${esc(p.recipe.name)}</b>${tags(top.cautions)}<br>${esc(planWords(p))}</p>
 <table><tbody>
-<tr><td>Profit per craft${p.recipe.makes > 1 ? ` (makes ${p.recipe.makes})` : ''}</td><td class="n">${money(p.profit)}</td></tr>
-<tr><td>Time per craft, with parts</td><td class="n">${duration(p.seconds)}</td></tr>
-<tr><td>${n.toLocaleString()} crafts in ${esc(S.hours)} hr</td><td class="n good">${money(p.profit * n)}</td></tr>
+<tr><td>Upfront gold for materials</td><td class="n"><b>${money(run.upfront)}</b></td></tr>
+<tr><td>Crafts</td><td class="n">${run.crafts.toLocaleString()} in ${duration(run.seconds)}</td></tr>
+<tr><td>Limited by</td><td class="n" style="white-space:normal">${esc(limitText(run))}</td></tr>
+<tr><td>Profit per craft${p.recipe.makes > 1 ? ` (makes ${p.recipe.makes})` : ''}</td><td class="n">${money(p.profit)}, ${percent(p.profit / p.cost)}</td></tr>
+<tr><td>Per hour on paper</td><td class="n">${money(p.perHour)}</td></tr>
 </tbody></table>
-${stock(p, n)}
-${risky ? `<p class="sub">${esc(risky.plan.recipe.name)} shows ${money(risky.plan.perHour)} per hour, but its prices look unreliable: ${esc(risky.cautions.map(c => c[1]).join(' '))}</p>` : ''}
-${better && better.perHour > p.perHour ? `<p class="sub">Not marked as known: ${esc(better.recipe.name)} would make ${money(better.perHour)} per hour${better.recipe.spec && better.recipe.spec !== S.spec ? ` (${better.recipe.spec === 'gnome' ? 'Gnomish' : 'Goblin'} only)` : ''}.</p>` : ''}
+${market.region ? `<p class="sub">About ${volumeText(sales(p.recipe.item)?.soldPerDay || 0)} sell per day on an average auction house.</p>` : scan.items.get(p.recipe.item)?.usualListed == null ? '<p class="sub">Your scans don\'t say how many of these are usually listed, so selling isn\'t limited here.</p>' : ''}
+${risky ? `<p class="sub">${esc(risky.plan.recipe.name)} shows ${money(risky.run.profit)}, but its prices look unreliable: ${esc(risky.cautions.map(c => c[1]).join(' '))}</p>` : ''}
+${better && better.run.profit > run.profit ? `<p class="sub">Not marked as known: ${esc(better.plan.recipe.name)} would make ${money(better.run.profit)}${better.plan.recipe.spec && better.plan.recipe.spec !== S.spec ? ` (${better.plan.recipe.spec === 'gnome' ? 'Gnomish' : 'Goblin'} only)` : ''}.</p>` : ''}
 <div class="acts"><button data-open="${p.recipe.spell}">Show materials</button></div>`;
 }
 
-// Warns when the session needs more than the auction house had, or would flood it.
-function stock(plan, n) {
-  const short = session(plan, n).buy.filter(b => VENDOR[b.id] == null && listed(b.id) != null && listed(b.id) < b.qty)
-    .map(b => `${b.qty.toLocaleString()} ${nameOf(b.id)} (${listed(b.id).toLocaleString()} listed)`);
-  const mine = n * plan.recipe.makes, theirs = listed(plan.recipe.item), out = [];
-  if (short.length) out.push(`A ${S.hours} hr session needs more than your scan saw for sale: ${short.join(', ')}.`);
-  if (theirs != null && mine > theirs) out.push(`You would be selling ${mine.toLocaleString()} next to the ${theirs.toLocaleString()} already listed, so the price may drop.`);
-  return out.length ? `<div class="banner warn">${esc(out.join(' '))}</div>` : '';
-}
-
-function rowHtml({ plan: p, known, cautions: c }) {
-  const r = p.recipe, on = open === r.spell, count = listed(r.item);
+const volumeText = n => n >= 10 ? Math.round(n).toLocaleString() : String(+n.toFixed(1));
+function rowHtml({ plan: p, run, known, cautions: c }) {
+  const r = p.recipe, on = open === r.spell, x = scan.items.get(r.item), usual = usualOf(r.item), sold = sales(r.item)?.soldPerDay;
   return `<tr class="row" id="r${r.spell}"><td><button class="open" data-toggle="${r.spell}" aria-expanded="${on}">${esc(r.name)}</button>${r.makes > 1 ? `<span class="sub"> ×${r.makes}</span>` : ''}${known ? '' : '<span class="tag plain">Not known</span>'}${tags(c)}</td>
-<td class="n ${p.perHour > 0 ? 'good' : 'bad'}" data-l="Per hour">${money(p.perHour)}</td><td class="n" data-l="Profit">${money(p.profit)}</td><td class="n" data-l="Time">${duration(p.seconds)}</td>
-<td class="n" data-l="Materials">${money(p.cost)}</td><td class="n" data-l="Sells for">${money(p.sale / (1 - (+S.cut || 0) / 100))}</td><td class="n" data-l="Listed">${count == null ? '–' : count.toLocaleString()}</td></tr>${on ? detailHtml(p) : ''}`;
+<td class="n ${run.profit > 0 ? 'good' : 'bad'}" data-l="Profit">${money(run.profit)}</td><td data-l="Crafts">${run.crafts.toLocaleString()} <span class="sub">${esc(limitText(run))}</span></td><td class="n" data-l="Upfront">${money(run.upfront)}</td>
+<td class="n" data-l="Return">${percent(p.profit / p.cost)}</td><td class="n" data-l="Per hour">${money(p.perHour)}</td><td class="n" data-l="Vs usual">${x && usual ? percent(x.price / usual - 1) : '–'}</td><td class="n" data-l="Sold/day">${sold == null ? '–' : volumeText(sold)}</td></tr>${on ? detailHtml(p, run) : ''}`;
 }
 
-function detailHtml(p) {
-  const r = p.recipe, n = craftsIn(p), s = session(p, n);
-  const ways = [['Buy the parts', 'buy'], ['Make the parts', 'make'], ['Best mix', 'best']].map(([label, parts]) => [label, math(parts).bestPlan(r)]).filter(x => x[1]);
-  const flood = stock(p, n);
-  return `<tr class="detail"><td colspan="7"><div class="cols">
+function historyHtml(id) {
+  const r = market.realm?.items.get(id), g = sales(id), line = (label, value) => `<tr><td>${label}</td><td class="n">${value}</td></tr>`;
+  return `<table><tbody>${line('Lowest price in your scan', money(scan.items.get(id)?.price))}
+${r ? line('Usual price, 14 days', money(r.marketValue || null)) + line('Usual price, 60 days', money(r.historical || null)) : ''}
+${g ? line('Average sale price, region', money(g.avgSalePrice || null)) + line('Sold per day', volumeText(g.soldPerDay)) + line('Listings that sell', `${Math.round(g.saleRate * 100)}%`) : ''}</tbody></table>
+${scansHtml(id)}`;
+}
+function scansHtml(id) {
+  const x = scan.items.get(id);
+  if (!(x?.history.length > 1)) return '';
+  const prices = x.history.map(h => h.price), ago = d => d === scan.day ? 'Last scan' : `${scan.day - d}d earlier`;
+  return `<table><thead><tr><th>Scan</th><th class="n">Lowest price</th><th class="n">Listed</th></tr></thead><tbody>${x.history.slice(0, 8).map(h => `<tr><td>${ago(h.day)}</td><td class="n">${money(h.price)}</td><td class="n">${h.listed == null ? '–' : h.listed.toLocaleString()}</td></tr>`).join('')}</tbody></table>
+<p class="sub">Over ${prices.length} scan day${prices.length > 1 ? 's' : ''}: ${money(Math.min(...prices))} to ${money(Math.max(...prices))}${x.usualListed == null ? '' : `, usually ${x.usualListed.toLocaleString()} listed`}.</p>`;
+}
+
+function detailHtml(p, run) {
+  const r = p.recipe, n = Math.max(1, run.crafts), s = session(p, n), usual = math(S.parts, { price: usualPrice }).bestPlan(r);
+  const ways = [['Buy the parts', 'buy'], ['Make the parts', 'make'], ['Fastest mix', 'best']].map(([label, parts]) => [label, math(parts).bestPlan(r)]).filter(x => x[1]);
+  return `<tr class="detail"><td colspan="8"><div class="cols">
 <div><h3>One craft</h3><table><tbody>${p.mats.map(m => `<tr><td>${m.qty} ${esc(nameOf(m.id))} <span class="sub">${m.how === 'make' ? 'made' : VENDOR[m.id] === m.money ? 'vendor' : 'bought'}</span></td><td class="n">${money(m.money * m.qty)}</td></tr>`).join('')}
-<tr><td>Craft time</td><td class="n">${duration(seconds(r))}</td></tr>${p.seconds > seconds(r) ? `<tr><td>Time making parts</td><td class="n">${duration(p.seconds - seconds(r))}</td></tr>` : ''}</tbody></table></div>
-<div><h3>Buying or making parts</h3><table><thead><tr><th></th><th class="n">Profit</th><th class="n">Time</th><th class="n">Per hour</th></tr></thead><tbody>${ways.map(([l, w]) => `<tr><td>${l}</td><td class="n">${money(w.profit)}</td><td class="n">${duration(w.seconds)}</td><td class="n">${money(w.perHour)}</td></tr>`).join('')}</tbody></table></div>
-<div><h3>Shopping list for ${esc(S.hours)} hr (${n.toLocaleString()} crafts)</h3><table><tbody>${s.buy.map(b => `<tr><td>${b.qty.toLocaleString()} ${esc(nameOf(b.id))}</td><td class="n">${money(price(b.id) * b.qty)}</td></tr>`).join('')}</tbody></table>
+<tr><td>Materials</td><td class="n">${money(p.cost)}</td></tr>
+<tr><td>Sells for, after the cut</td><td class="n">${money(p.sale)}</td></tr>
+<tr><td><b>Profit</b></td><td class="n"><b>${money(p.profit)}</b></td></tr>
+${usual ? `<tr><td>Profit at usual prices</td><td class="n ${usual.profit > 0 ? '' : 'bad'}">${money(usual.profit)}</td></tr>` : ''}
+<tr><td>Time${p.seconds > seconds(r) ? `, with ${duration(p.seconds - seconds(r))} for parts` : ''}</td><td class="n">${duration(p.seconds)}</td></tr></tbody></table></div>
+<div><h3>Prices and sales</h3>${historyHtml(r.item)}</div>
+<div><h3>Buying or making parts</h3><table><thead><tr><th></th><th class="n">Profit</th><th class="n">Time</th><th class="n">Per hour</th><th class="n">Gold tied up per hour</th></tr></thead><tbody>${ways.map(([l, w]) => `<tr><td>${l}</td><td class="n">${money(w.profit)}</td><td class="n">${duration(w.seconds)}</td><td class="n">${money(w.perHour)}</td><td class="n">${money(w.cost / w.seconds * 3600)}</td></tr>`).join('')}</tbody></table><p class="sub">Per hour on paper, if everything sold.</p></div>
+<div><h3>Shopping list for ${n.toLocaleString()} craft${n > 1 ? 's' : ''}</h3><table><tbody>${s.buy.map(b => `<tr><td>${b.qty.toLocaleString()} ${esc(nameOf(b.id))}${VENDOR[b.id] == null && listed(b.id) != null ? ` <span class="sub">${listed(b.id).toLocaleString()} listed</span>` : ''}</td><td class="n">${money(price(b.id) * b.qty)}</td></tr>`).join('')}
+<tr><td><b>Upfront gold</b></td><td class="n"><b>${money(s.buy.reduce((a, b) => a + price(b.id) * b.qty, 0))}</b></td></tr></tbody></table>
 ${s.make.length ? `<p class="sub">Craft first: ${s.make.map(x => `${x.crafts.toLocaleString()} × ${esc(nameOf(x.id))}`).join(', ')}.</p>` : ''}</div>
-</div>${flood}
-<div class="edit"><div><label for="ep">Sells for, each (gold)</label><input id="ep" type="number" min="0" step="any" data-price="${r.item}" value="${+(price(r.item) / 10000).toFixed(4)}"></div>
+</div>
+<div class="edit"><div><label for="ep">Sells for, each (gold)</label><input id="ep" type="number" min="0" step="any" data-price="${r.item}" value="${+(salePrice(r.item) / 10000).toFixed(4)}"></div>
 <div><label for="et">Craft time (sec)</label><input id="et" type="number" min="0.1" step="any" data-time="${r.spell}" value="${seconds(r)}"></div>
 ${S.price[r.item] != null || S.time[r.spell] != null ? `<button data-reset="${r.spell}">Undo my changes</button>` : ''}
 ${r.source === 'S' && !char()?.spells.has(r.spell) ? `<label class="check"><input type="checkbox" data-known="${r.spell}" ${S.known[r.spell] ? 'checked' : ''}> I know this schematic</label>` : ''}
@@ -176,9 +235,10 @@ document.addEventListener('change', e => {
   // Redraw after the browser has moved the focus, so a Tab or a click still lands.
   setTimeout(() => { const id = document.activeElement?.id; render(); if (id) $(id)?.focus({ preventScroll: true }); });
 });
-for (const k of ['skill', 'spec', 'hours', 'cut', 'parts']) $(k).addEventListener('change', e => {
-  S[k] = e.target.type === 'number' ? Math.max(+e.target.min, +e.target.value || +e.target.min) : e.target.value;
+for (const k of ['skill', 'spec', 'hours', 'cut', 'parts', 'budget', 'share', 'basis', 'sort', 'region']) $(k).addEventListener('change', e => {
+  S[k] = k === 'budget' && !(+e.target.value > 0) ? '' : e.target.type === 'number' ? Math.max(+e.target.min, +e.target.value || +e.target.min) : e.target.value;
   e.target.value = S[k]; save(); render();
+  if (k === 'region') { market = {}; render(); findMarket(); }
 });
 $('learn').addEventListener('change', e => { S.learn = e.target.checked; save(); render(); });
 $('char').addEventListener('change', e => { S.char = e.target.value; save(); render(); });
@@ -205,6 +265,7 @@ function loadScan(text, name, when) {
   $('realmWrap').hidden = names.length < 2;
   $('scanBox').open = false;
   useRealm();
+  findMarket();
   return true;
 }
 function loadTSM(text) {
@@ -212,13 +273,41 @@ function loadTSM(text) {
   if (S.char == null && chars.length) S.char = chars[0].name + '|' + chars[0].realm;
   render();
 }
+function loadMarket(text) {
+  const m = readMarket(text);
+  if (!m) return false;
+  market[m.kind] = m;
+  render();
+  return true;
+}
+// TSM calls the PvE auction houses "normal".
+function realmFile() {
+  const name = $('realm').value, type = /pvp/i.test(name) ? 'pvp' : /pve|normal/i.test(name) ? 'normal' : '', side = name.match(/horde|alliance/i)?.[0].toLowerCase();
+  return type && side ? `${S.region}/realm/${type}-${side}` : null;
+}
+// The app downloads the files. TSM's site doesn't let web pages do that, so there you pick them yourself.
+let marketRun = 0;
+async function findMarket() {
+  const run = ++marketRun, site = 'https://public-data.tradeskillmaster.com/forever/', realm = realmFile();
+  $('csvRegion').href = `${site}${S.region}/region/items.csv`;
+  $('csvRealm').href = `${site}${realm || S.region + '/region'}/items.csv`;
+  if (!App) return;
+  for (const [kind, path] of [['region', S.region + '/region'], ['realm', realm]]) {
+    let text = null;
+    try { if (path) text = await bytesOf(unbase64(await App.ReadMarket(path))); } catch (e) {}
+    if (run !== marketRun) return;
+    delete market[kind];
+    if (!text || !loadMarket(text)) render();
+  }
+}
 const fail = text => { $('status').className = 'banner warn'; $('status').textContent = text; };
-$('realm').addEventListener('change', () => { S.realm = $('realm').value; save(); useRealm(); });
+$('realm').addEventListener('change', () => { S.realm = $('realm').value; save(); useRealm(); market = {}; findMarket(); });
 $('file').addEventListener('change', async e => {
   for (const f of e.target.files) {
     try {
       const text = await bytesOf(await f.arrayBuffer());
       if (/TradeSkillMasterDB/.test(text)) loadTSM(text);
+      else if (loadMarket(text)) continue;
       else if (!loadScan(text, f.name, f.lastModified)) fail(`There are no Auctionator prices in ${f.name}. Scan the auction house, type /reload, then pick Auctionator.lua again.`);
       else fromFile = true;
     } catch (err) { fail(`Couldn't read ${f.name}: ${err.message}`); }
@@ -226,11 +315,8 @@ $('file').addEventListener('change', async e => {
 });
 
 // The Windows app finds the files by itself.
-let fromFile = false;
-const App = window.go?.main?.App;
 if (App) {
   let files = [], last = 0, busy = false;
-  const unbase64 = s => Uint8Array.from(atob(s || ''), c => c.charCodeAt(0));
   const current = () => files[$('scanFile').selectedIndex];
   const read = async () => {
     const f = current();
@@ -256,7 +342,7 @@ if (App) {
       await read();
     } catch (e) { fail('Search failed: ' + (e?.message || e)); }
   };
-  $('auto').hidden = false;
+  $('auto').hidden = false; $('csvHelp').hidden = true;
   $('findBtn').addEventListener('click', find);
   $('chooseBtn').addEventListener('click', async () => { const p = await App.ChooseFolder().catch(() => ''); if (p) { S.wowPath = p; save(); find(); } });
   $('scanFile').addEventListener('change', () => { S.scanPath = current()?.path; save(); read(); });
@@ -269,4 +355,4 @@ if (App) {
   $('other').href = 'https://exrin.github.io/wow-forever-consumes/';
   document.addEventListener('click', e => { const a = e.target.closest('a[href^="https://"]'); if (a) { e.preventDefault(); window.runtime.BrowserOpenURL(a.href); } });
   render(); find();
-} else render();
+} else { render(); findMarket(); }

@@ -26,7 +26,7 @@ A second app from the same scan. It ranks engineering crafts by gold per hour, c
 
 If you have TradeSkillMaster, it also reads `TradeSkillMaster.lua` for your engineering skill and known recipes. Open your engineering window once with TSM on, then `/reload`. Without TSM, set your skill and tick your schematics by hand.
 
-It has the recipes whose craft time was checked, not every engineering recipe. They are in `docs/crafting/data.js`.
+The recipes are in `docs/crafting/data.js`. It leaves out recipes that make something you can't trade, and a few whose craft time couldn't be read.
 
 ## What it touches
 

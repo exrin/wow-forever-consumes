@@ -78,15 +78,16 @@ function render() {
     return;
   }
   const m = math(S.parts), rows = [], gaps = [];
+  let better = null;
   for (const r of RECIPES) {
-    const known = knows(r);
+    const known = knows(r), plan = m.bestPlan(r);
+    if (!known && plan && !cautions(plan).length && plan.perHour > (better?.perHour || 0)) better = plan;
     if (!known && !S.learn) continue;
-    const plan = m.bestPlan(r);
     if (plan) rows.push({ plan, known, cautions: cautions(plan) });
     else gaps.push({ r, missing: m.missing(r) });
   }
   rows.sort((a, b) => b.plan.perHour - a.plan.perHour);
-  renderBest(rows.filter(x => x.known));
+  renderBest(rows.filter(x => x.known), better);
   $('rank').tBodies[0].innerHTML = rows.map(rowHtml).join('') || '<tr><td colspan="7" class="sub">None of your crafts have prices in this scan.</td></tr>';
   $('gaps').hidden = !gaps.length;
   $('gaps').querySelector('summary').textContent = `${gaps.length} not ranked, because something is missing`;
@@ -95,7 +96,7 @@ function render() {
     : `no price for ${esc(nameOf(x.id))}`).join(', ')}</li>`).join('');
 }
 
-function renderBest(rows) {
+function renderBest(rows, better) {
   const paying = rows.filter(x => x.plan.perHour > 0), top = paying.find(x => !x.cautions.length) || paying[0];
   if (!top) {
     $('best').innerHTML = '<h2>Best craft right now</h2><p>Nothing you can craft makes a profit at these prices.</p>';
@@ -111,6 +112,7 @@ function renderBest(rows) {
 </tbody></table>
 ${stock(p, n)}
 ${risky ? `<p class="sub">${esc(risky.plan.recipe.name)} shows ${money(risky.plan.perHour)} per hour, but its prices look unreliable: ${esc(risky.cautions.map(c => c[1]).join(' '))}</p>` : ''}
+${better && better.perHour > p.perHour ? `<p class="sub">Not marked as known: ${esc(better.recipe.name)} would make ${money(better.perHour)} per hour${better.recipe.spec && better.recipe.spec !== S.spec ? ` (${better.recipe.spec === 'gnome' ? 'Gnomish' : 'Goblin'} only)` : ''}.</p>` : ''}
 <div class="acts"><button data-open="${p.recipe.spell}">Show materials</button></div>`;
 }
 

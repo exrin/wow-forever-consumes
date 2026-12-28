@@ -10,6 +10,12 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { exe: RaidConsumablesCalculator, title: Raid Consumables Calculator, winres: winres/winres.json, tags: "desktop,production" }
+          - { exe: AFKCraftingCalculator, title: AFK Crafting Calculator, winres: winres/crafting/winres.json, tags: "desktop,production,crafting" }
     permissions:
       contents: write
     defaults:
@@ -21,17 +27,18 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test ./...
+      - run: node --test tests/*.test.js
       - name: Build
         run: |
           v="${GITHUB_REF_NAME#v}"
           [ "$GITHUB_REF_TYPE" = tag ] || v=0.0.0
-          go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 --file-version "$v" --product-version "$v"
-          go build -tags desktop,production -trimpath -ldflags "-H windowsgui -s -w" -o RaidConsumablesCalculator.exe .
-          sha256sum RaidConsumablesCalculator.exe
+          go run github.com/tc-hib/go-winres@v0.3.3 make --arch amd64 --in ${{ matrix.winres }} --file-version "$v" --product-version "$v"
+          go build -tags ${{ matrix.tags }} -trimpath -ldflags "-H windowsgui -s -w" -o ${{ matrix.exe }}.exe .
+          sha256sum ${{ matrix.exe }}.exe
       - name: Open the app and check that its window appears
         shell: pwsh
         run: |
-          $p = Start-Process ./RaidConsumablesCalculator.exe -PassThru
+          $p = Start-Process ./${{ matrix.exe }}.exe -PassThru
           Start-Sleep 20
           $p.Refresh()
           if ($p.HasExited) { throw "The app closed with code $($p.ExitCode)" }
@@ -41,18 +48,18 @@ jobs:
           $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
           [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
           $i.Save("$pwd/screen.png")
-          if ($p.MainWindowTitle -ne "Raid Consumables Calculator") { throw "No app window" }
-          if (-not (Test-Path "$env:LOCALAPPDATA/RaidConsumablesCalculator/EBWebView")) { throw "The page did not start" }
+          if ($p.MainWindowTitle -ne "${{ matrix.title }}") { throw "No app window" }
+          if (-not (Test-Path "$env:LOCALAPPDATA/${{ matrix.exe }}/EBWebView")) { throw "The page did not start" }
           Stop-Process $p
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: app
+          name: ${{ matrix.exe }}
           path: |
-            RaidConsumablesCalculator.exe
+            ${{ matrix.exe }}.exe
             screen.png
       - name: Attach the app to the release
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" RaidConsumablesCalculator.exe
+        run: gh release upload "$GITHUB_REF_NAME" ${{ matrix.exe }}.exe

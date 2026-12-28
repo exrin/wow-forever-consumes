@@ -97,6 +97,23 @@ func (s *Scans) Read(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
+// ReadTSM returns the TradeSkillMaster.lua saved next to a found scan. It lists
+// the recipes each character knows.
+func (s *Scans) ReadTSM(path string) ([]byte, error) {
+	if !s.isKnown(path) {
+		return nil, errors.New("that file wasn't found by the search")
+	}
+	path = filepath.Join(filepath.Dir(path), "TradeSkillMaster.lua")
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if st.Size() > maxScanBytes {
+		return nil, errors.New("the file is too large")
+	}
+	return os.ReadFile(path)
+}
+
 func (s *Scans) isKnown(path string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

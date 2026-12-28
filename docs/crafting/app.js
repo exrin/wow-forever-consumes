@@ -1,0 +1,270 @@
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const KEY = 'afkcraft-v1';
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
+// known holds the schematics ticked by hand. price (copper) and time (seconds) hold typed corrections.
+const S = { skill: 300, spec: '', hours: 2, cut: 5, parts: 'best', learn: false, known: {}, price: {}, time: {}, ...saved };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+
+const byItem = new Map(RECIPES.map(r => [r.item, r]));
+const nameOf = id => byItem.get(id)?.name || MATERIALS[id] || 'Item ' + id;
+let realms = {}, scan = null, scanName = '', scanSaved = 0, chars = [], open = null;
+
+function money(copper) {
+  if (copper == null) return '–';
+  const c = Math.round(Math.abs(copper)), g = Math.floor(c / 10000), s = Math.floor(c % 10000 / 100);
+  const text = g >= 100 ? g.toLocaleString() + 'g' : g ? `${g}g ${s}s` : s ? `${s}s ${c % 100}c` : `${c}c`;
+  return (copper < 0 && c ? '−' : '') + text;
+}
+const duration = s => s < 90 ? `${+s.toFixed(1)} sec` : s < 5400 ? `${+(s / 60).toFixed(1)} min` : `${+(s / 3600).toFixed(1)} hr`;
+
+const char = () => chars.find(c => c.name + '|' + c.realm === S.char);
+const skill = () => char()?.skill || +S.skill || 300;
+function knows(r) {
+  if (r.skill > skill() || (r.spec && r.spec !== S.spec)) return false;
+  const c = char();
+  if (c?.spells.has(r.spell)) return true;
+  return r.source === 'T' || !!S.known[r.spell];
+}
+// A typed price wins. Vendors sell their goods without a limit, so never pay more than that.
+function price(id) {
+  if (S.price[id] != null) return S.price[id];
+  const ah = scan?.items.get(id)?.price, vendor = VENDOR[id];
+  return ah == null ? vendor ?? null : vendor == null ? ah : Math.min(ah, vendor);
+}
+const seconds = r => S.time[r.spell] ?? r.seconds;
+const listed = id => scan?.items.get(id)?.listed;
+const math = parts => crafting({ recipes: RECIPES, price, seconds, canMake: knows, cut: (+S.cut || 0) / 100, parts });
+const craftsIn = plan => Math.max(1, Math.floor((+S.hours || 1) * 3600 / plan.seconds));
+
+// Reasons not to trust a craft's gold per hour.
+function cautions(plan) {
+  const out = [], x = scan.items.get(plan.recipe.item);
+  if (S.price[plan.recipe.item] == null && x) {
+    if (scan.day && x.day && x.day < scan.day) out.push([`Not listed for ${scan.day - x.day}d`, 'It was not on the auction house in your last scan. This is its last known price.']);
+    if (x.usual && x.price > x.usual * 1.5) out.push(['Price is high', `It usually sells for about ${money(x.usual)}.`]);
+    if (x.listed != null && x.listed < 3 && x.day === scan.day) out.push([`Only ${x.listed} listed`, 'One seller can set any price.']);
+  }
+  for (const m of flat(plan.mats)) {
+    const y = scan.items.get(m.id);
+    if (S.price[m.id] != null || VENDOR[m.id] != null || !y) continue;
+    if (scan.day && y.day && y.day < scan.day) out.push(['Material not listed', `${nameOf(m.id)} was not on the auction house in your last scan.`]);
+  }
+  return out;
+}
+const flat = mats => mats.flatMap(m => m.how === 'buy' ? [m] : flat(m.mats));
+const tags = list => [...new Map(list).entries()].map(([t, why]) => `<span class="tag" title="${esc(why)}">${esc(t)}</span>`).join('');
+const planWords = plan => {
+  const made = plan.mats.filter(m => m.how === 'make').map(m => nameOf(m.id));
+  return made.length ? `Make your own ${made.join(' and ')}.` : 'Buy every material and craft it on repeat.';
+};
+
+function render() {
+  $('charWrap').hidden = !chars.length;
+  $('char').innerHTML = '<option value="">Set by hand</option>' + chars.map(c => `<option value="${esc(c.name + '|' + c.realm)}">${esc(c.name)}${c.skill ? `, engineering ${c.skill}` : ''}</option>`).join('');
+  $('char').value = char() ? S.char : '';
+  $('skill').value = skill(); $('skill').disabled = !!char()?.skill;
+  for (const k of ['spec', 'hours', 'cut', 'parts']) if (document.activeElement !== $(k)) $(k).value = S[k];
+  $('learn').checked = S.learn;
+  const c = char();
+  $('knownMsg').textContent = c?.spells.size
+    ? `Engineering recipes TSM lists for ${c.name}: ${c.spells.size}.`
+    : 'Trainer recipes up to your skill count as known. For schematics, turn on "Show recipes I don\'t know yet" below and tick the ones you have.';
+  if (!scan) {
+    $('best').innerHTML = '<h2>Best craft right now</h2><p class="sub">Your answer shows here once a scan is loaded.</p>';
+    $('rank').tBodies[0].innerHTML = '<tr><td colspan="7" class="sub">No scan loaded.</td></tr>';
+    $('gaps').hidden = true;
+    return;
+  }
+  const m = math(S.parts), rows = [], gaps = [];
+  for (const r of RECIPES) {
+    const known = knows(r);
+    if (!known && !S.learn) continue;
+    const plan = m.bestPlan(r);
+    if (plan) rows.push({ plan, known, cautions: cautions(plan) });
+    else gaps.push({ r, missing: m.missing(r) });
+  }
+  rows.sort((a, b) => b.plan.perHour - a.plan.perHour);
+  renderBest(rows.filter(x => x.known));
+  $('rank').tBodies[0].innerHTML = rows.map(rowHtml).join('') || '<tr><td colspan="7" class="sub">None of your crafts have prices in this scan.</td></tr>';
+  $('gaps').hidden = !gaps.length;
+  $('gaps').querySelector('summary').textContent = `${gaps.length} not ranked, because something is missing`;
+  $('gaps').querySelector('ul').innerHTML = gaps.map(({ r, missing }) => `<li>${esc(r.name)}: ${missing.map(x => x.what === 'time'
+    ? `craft time not checked <input style="width:110px" type="number" min="0.1" step="any" data-time="${r.spell}" aria-label="Craft time for ${esc(r.name)} in seconds" placeholder="seconds">`
+    : `no price for ${esc(nameOf(x.id))}`).join(', ')}</li>`).join('');
+}
+
+function renderBest(rows) {
+  const paying = rows.filter(x => x.plan.perHour > 0), top = paying.find(x => !x.cautions.length) || paying[0];
+  if (!top) {
+    $('best').innerHTML = '<h2>Best craft right now</h2><p>Nothing you can craft makes a profit at these prices.</p>';
+    return;
+  }
+  const p = top.plan, n = craftsIn(p), risky = paying[0] !== top ? paying[0] : null;
+  $('best').innerHTML = `<h2>Best craft right now</h2><div class="big">${money(p.perHour)} per hour</div>
+<p><b>${esc(p.recipe.name)}</b>${tags(top.cautions)}<br>${esc(planWords(p))}</p>
+<table><tbody>
+<tr><td>Profit per craft${p.recipe.makes > 1 ? ` (makes ${p.recipe.makes})` : ''}</td><td class="n">${money(p.profit)}</td></tr>
+<tr><td>Time per craft, with parts</td><td class="n">${duration(p.seconds)}</td></tr>
+<tr><td>${n.toLocaleString()} crafts in ${esc(S.hours)} hr</td><td class="n good">${money(p.profit * n)}</td></tr>
+</tbody></table>
+${stock(p, n)}
+${risky ? `<p class="sub">${esc(risky.plan.recipe.name)} shows ${money(risky.plan.perHour)} per hour, but its prices look unreliable: ${esc(risky.cautions.map(c => c[1]).join(' '))}</p>` : ''}
+<div class="acts"><button data-open="${p.recipe.spell}">Show materials</button></div>`;
+}
+
+// Warns when the session needs more than the auction house had, or would flood it.
+function stock(plan, n) {
+  const short = session(plan, n).buy.filter(b => VENDOR[b.id] == null && listed(b.id) != null && listed(b.id) < b.qty)
+    .map(b => `${b.qty.toLocaleString()} ${nameOf(b.id)} (${listed(b.id).toLocaleString()} listed)`);
+  const mine = n * plan.recipe.makes, theirs = listed(plan.recipe.item), out = [];
+  if (short.length) out.push(`A ${S.hours} hr session needs more than your scan saw for sale: ${short.join(', ')}.`);
+  if (theirs != null && mine > theirs) out.push(`You would be selling ${mine.toLocaleString()} next to the ${theirs.toLocaleString()} already listed, so the price may drop.`);
+  return out.length ? `<div class="banner warn">${esc(out.join(' '))}</div>` : '';
+}
+
+function rowHtml({ plan: p, known, cautions: c }) {
+  const r = p.recipe, on = open === r.spell, count = listed(r.item);
+  return `<tr class="row" id="r${r.spell}"><td><button class="open" data-toggle="${r.spell}" aria-expanded="${on}">${esc(r.name)}</button>${r.makes > 1 ? `<span class="sub"> ×${r.makes}</span>` : ''}${known ? '' : '<span class="tag plain">Not known</span>'}${tags(c)}</td>
+<td class="n ${p.perHour > 0 ? 'good' : 'bad'}" data-l="Per hour">${money(p.perHour)}</td><td class="n" data-l="Profit">${money(p.profit)}</td><td class="n" data-l="Time">${duration(p.seconds)}</td>
+<td class="n" data-l="Materials">${money(p.cost)}</td><td class="n" data-l="Sells for">${money(p.sale / (1 - (+S.cut || 0) / 100))}</td><td class="n" data-l="Listed">${count == null ? '–' : count.toLocaleString()}</td></tr>${on ? detailHtml(p) : ''}`;
+}
+
+function detailHtml(p) {
+  const r = p.recipe, n = craftsIn(p), s = session(p, n);
+  const ways = [['Buy the parts', 'buy'], ['Make the parts', 'make'], ['Best mix', 'best']].map(([label, parts]) => [label, math(parts).bestPlan(r)]).filter(x => x[1]);
+  const flood = stock(p, n);
+  return `<tr class="detail"><td colspan="7"><div class="cols">
+<div><h3>One craft</h3><table><tbody>${p.mats.map(m => `<tr><td>${m.qty} ${esc(nameOf(m.id))} <span class="sub">${m.how === 'make' ? 'made' : VENDOR[m.id] === m.money ? 'vendor' : 'bought'}</span></td><td class="n">${money(m.money * m.qty)}</td></tr>`).join('')}
+<tr><td>Craft time</td><td class="n">${duration(seconds(r))}</td></tr>${p.seconds > seconds(r) ? `<tr><td>Time making parts</td><td class="n">${duration(p.seconds - seconds(r))}</td></tr>` : ''}</tbody></table></div>
+<div><h3>Buying or making parts</h3><table><thead><tr><th></th><th class="n">Profit</th><th class="n">Time</th><th class="n">Per hour</th></tr></thead><tbody>${ways.map(([l, w]) => `<tr><td>${l}</td><td class="n">${money(w.profit)}</td><td class="n">${duration(w.seconds)}</td><td class="n">${money(w.perHour)}</td></tr>`).join('')}</tbody></table></div>
+<div><h3>Shopping list for ${esc(S.hours)} hr (${n.toLocaleString()} crafts)</h3><table><tbody>${s.buy.map(b => `<tr><td>${b.qty.toLocaleString()} ${esc(nameOf(b.id))}</td><td class="n">${money(price(b.id) * b.qty)}</td></tr>`).join('')}</tbody></table>
+${s.make.length ? `<p class="sub">Craft first: ${s.make.map(x => `${x.crafts.toLocaleString()} × ${esc(nameOf(x.id))}`).join(', ')}.</p>` : ''}</div>
+</div>${flood}
+<div class="edit"><div><label for="ep">Sells for, each (gold)</label><input id="ep" type="number" min="0" step="any" data-price="${r.item}" value="${+(price(r.item) / 10000).toFixed(4)}"></div>
+<div><label for="et">Craft time (sec)</label><input id="et" type="number" min="0.1" step="any" data-time="${r.spell}" value="${seconds(r)}"></div>
+${S.price[r.item] != null || S.time[r.spell] != null ? `<button data-reset="${r.spell}">Undo my changes</button>` : ''}
+${r.source === 'S' && !char()?.spells.has(r.spell) ? `<label class="check"><input type="checkbox" data-known="${r.spell}" ${S.known[r.spell] ? 'checked' : ''}> I know this schematic</label>` : ''}
+<a href="https://www.wowhead.com/forever/spell=${r.spell}" target="_blank" rel="noopener">Recipe on Wowhead</a></div></td></tr>`;
+}
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-toggle],[data-open],[data-reset]');
+  if (!t) return;
+  if (t.dataset.reset) {
+    const r = RECIPES.find(x => x.spell === +t.dataset.reset);
+    delete S.price[r.item]; delete S.time[r.spell]; save(); render();
+    return;
+  }
+  const id = +(t.dataset.toggle || t.dataset.open);
+  open = t.dataset.toggle && open === id ? null : id;
+  render();
+  const row = $('r' + id);
+  row?.querySelector('.open').focus({ preventScroll: true });
+  if (t.dataset.open) row?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+document.addEventListener('change', e => {
+  const d = e.target.dataset, v = +e.target.value;
+  if (d.price) { if (v > 0) S.price[d.price] = v * 10000; else delete S.price[d.price]; }
+  else if (d.time) { if (v > 0) S.time[d.time] = v; else delete S.time[d.time]; }
+  else if (d.known) S.known[d.known] = e.target.checked;
+  else return;
+  save();
+  // Redraw after the browser has moved the focus, so a Tab or a click still lands.
+  setTimeout(() => { const id = document.activeElement?.id; render(); if (id) $(id)?.focus({ preventScroll: true }); });
+});
+for (const k of ['skill', 'spec', 'hours', 'cut', 'parts']) $(k).addEventListener('change', e => {
+  S[k] = e.target.type === 'number' ? Math.max(+e.target.min, +e.target.value || +e.target.min) : e.target.value;
+  e.target.value = S[k]; save(); render();
+});
+$('learn').addEventListener('change', e => { S.learn = e.target.checked; save(); render(); });
+$('char').addEventListener('change', e => { S.char = e.target.value; save(); render(); });
+
+function useRealm() {
+  scan = realms[$('realm').value] || null;
+  if (scan) {
+    const when = new Date(scanSaved);
+    $('status').className = 'banner ok';
+    $('status').textContent = `Using ${scanName}, ${$('realm').value}, saved ${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. ${scan.items.size.toLocaleString()} prices.`;
+    // Prices typed over an older scan give way to a newer one.
+    const stamp = $('realm').value + '|' + scanSaved;
+    if (S.stamp !== stamp) { S.price = {}; S.stamp = stamp; save(); }
+  }
+  render();
+}
+function loadScan(text, name, when) {
+  const found = readAuctionator(text), names = Object.keys(found || {});
+  if (!names.length) return false;
+  realms = found; scanName = name; scanSaved = when;
+  names.sort((a, b) => found[b].items.size - found[a].items.size);
+  $('realm').innerHTML = names.map(n => `<option>${esc(n)}</option>`).join('');
+  $('realm').value = names.includes(S.realm) ? S.realm : names[0];
+  $('realmWrap').hidden = names.length < 2;
+  $('scanBox').open = false;
+  useRealm();
+  return true;
+}
+function loadTSM(text) {
+  chars = readTSM(text).sort((a, b) => b.spells.size - a.spells.size);
+  if (S.char == null && chars.length) S.char = chars[0].name + '|' + chars[0].realm;
+  render();
+}
+const fail = text => { $('status').className = 'banner warn'; $('status').textContent = text; };
+$('realm').addEventListener('change', () => { S.realm = $('realm').value; save(); useRealm(); });
+$('file').addEventListener('change', async e => {
+  for (const f of e.target.files) {
+    try {
+      const text = await bytesOf(await f.arrayBuffer());
+      if (/TradeSkillMasterDB/.test(text)) loadTSM(text);
+      else if (!loadScan(text, f.name, f.lastModified)) fail(`There are no Auctionator prices in ${f.name}. Scan the auction house, type /reload, then pick Auctionator.lua again.`);
+      else fromFile = true;
+    } catch (err) { fail(`Couldn't read ${f.name}: ${err.message}`); }
+  }
+});
+
+// The Windows app finds the files by itself.
+let fromFile = false;
+const App = window.go?.main?.App;
+if (App) {
+  let files = [], last = 0, busy = false;
+  const unbase64 = s => Uint8Array.from(atob(s || ''), c => c.charCodeAt(0));
+  const current = () => files[$('scanFile').selectedIndex];
+  const read = async () => {
+    const f = current();
+    if (!f || busy) return;
+    busy = true;
+    try {
+      const m = await App.ScanModified(f.path);
+      const text = await bytesOf(unbase64(await App.ReadScan(f.path)));
+      last = m; fromFile = false;
+      if (loadScan(text, f.label, m)) $('autoMsg').textContent = 'New scans load by themselves after you /reload or log out.';
+      else fail('That scan has no prices yet. Scan the auction house, then type /reload.');
+      try { loadTSM(await bytesOf(unbase64(await App.ReadTSM(f.path)))); } catch (e) { chars = []; render(); }
+    } catch (e) { fail("Couldn't read that scan: " + (e?.message || e)); } finally { busy = false; }
+  };
+  const find = async () => {
+    fail('Looking for your scan…');
+    try {
+      files = await App.FindScans(S.wowPath || '') || [];
+      $('scanWrap').hidden = files.length < 2;
+      if (!files.length) { fail("I couldn't find Auctionator.lua. Scan with Auctionator and type /reload, or choose your World of Warcraft folder under Scan file."); return; }
+      $('scanFile').innerHTML = files.map(f => `<option>${esc(f.label)}</option>`).join('');
+      $('scanFile').selectedIndex = Math.max(0, files.findIndex(f => f.path === S.scanPath));
+      await read();
+    } catch (e) { fail('Search failed: ' + (e?.message || e)); }
+  };
+  $('auto').hidden = false;
+  $('findBtn').addEventListener('click', find);
+  $('chooseBtn').addEventListener('click', async () => { const p = await App.ChooseFolder().catch(() => ''); if (p) { S.wowPath = p; save(); find(); } });
+  $('scanFile').addEventListener('change', () => { S.scanPath = current()?.path; save(); read(); });
+  // Wait until the file has been still for 2 seconds, so a half-saved scan is never read.
+  setInterval(async () => {
+    const f = current();
+    if (!f || busy || fromFile) return;
+    try { const m = await App.ScanModified(f.path); if (m !== last && Date.now() - m > 2000) read(); } catch (e) {}
+  }, 10000);
+  $('other').href = 'https://exrin.github.io/wow-forever-consumes/';
+  document.addEventListener('click', e => { const a = e.target.closest('a[href^="https://"]'); if (a) { e.preventDefault(); window.runtime.BrowserOpenURL(a.href); } });
+  render(); find();
+} else render();

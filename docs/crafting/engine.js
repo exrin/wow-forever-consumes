@@ -1,0 +1,97 @@
+// The gold-per-hour math. Money is in copper and time in seconds.
+//
+// A part such as Solid Blasting Powder can be bought or made. Making it saves money but costs time, so the
+// choice depends on what an hour is worth. bestPlan starts from the plan with the most profit, sees what an
+// hour earns, charges that for the time spent on parts, and repeats until the plan stops changing. That gives
+// the plan with the highest gold per hour.
+
+// opts: recipes, price(id) -> copper or null, canMake(recipe) -> bool, seconds(recipe) -> number or null,
+//       cut (auction house cut, 0.05), parts: 'best' | 'buy' | 'make'
+function crafting(opts) {
+  const byItem = new Map(opts.recipes.map(r => [r.item, r]));
+
+  // Cost of one of an item when an hour is worth `rate` per second.
+  function part(id, rate, depth) {
+    const price = opts.price(id);
+    const buy = price == null ? null : { id, how: 'buy', money: price, time: 0 };
+    const r = byItem.get(id);
+    if (!r || depth > 8 || !opts.canMake(r) || opts.seconds(r) == null) return buy;
+    if (opts.parts === 'buy' && buy) return buy;
+    const made = make(r, rate, depth + 1);
+    if (!made) return buy;
+    const one = { id, how: 'make', recipe: r, money: made.money / r.makes, time: made.time / r.makes, mats: made.mats };
+    if (opts.parts === 'make' || !buy) return one;
+    return one.money + rate * one.time < buy.money ? one : buy;
+  }
+
+  // Cost of one craft: its materials plus the time to craft it and any parts made for it.
+  function make(r, rate, depth) {
+    let money = 0, time = opts.seconds(r);
+    const mats = [];
+    for (const m of r.mats) {
+      const p = part(m.id, rate, depth);
+      if (!p) return null;
+      money += p.money * m.qty;
+      time += p.time * m.qty;
+      mats.push({ ...p, qty: m.qty });
+    }
+    return { money, time, mats };
+  }
+
+  function planAt(r, rate) {
+    const c = make(r, rate, 0);
+    if (!c) return null;
+    const sale = opts.price(r.item) * r.makes * (1 - opts.cut);
+    const profit = sale - c.money;
+    return { recipe: r, sale, cost: c.money, profit, seconds: c.time, perHour: profit / c.time * 3600, mats: c.mats };
+  }
+
+  // null when a price or the craft time is missing. missing() says which.
+  function bestPlan(r) {
+    if (opts.price(r.item) == null || opts.seconds(r) == null) return null;
+    let plan = planAt(r, 0);
+    for (let i = 0; plan && i < 50; i++) {
+      const next = planAt(r, Math.max(0, plan.perHour / 3600));
+      if (next.perHour <= plan.perHour + 1e-6) break;
+      plan = next;
+    }
+    return plan;
+  }
+
+  function missing(r) {
+    const out = [];
+    if (opts.seconds(r) == null) out.push({ what: 'time' });
+    if (opts.price(r.item) == null) out.push({ what: 'price', id: r.item });
+    for (const m of r.mats) if (!part(m.id, 0, 0)) out.push({ what: 'price', id: m.id });
+    return out;
+  }
+
+  return { bestPlan, missing };
+}
+
+// What to buy and make for `crafts` crafts of a plan. Parts are made in whole crafts.
+function session(plan, crafts) {
+  const need = new Map(), steps = new Map();
+  const addTo = (map, id, n, extra) => {
+    const e = map.get(id) || { id, qty: 0, ...extra };
+    e.qty += n;
+    map.set(id, e);
+  };
+  const walk = (mats, times) => {
+    for (const m of mats) {
+      if (m.how === 'buy') addTo(need, m.id, m.qty * times);
+      else {
+        addTo(steps, m.id, m.qty * times, { recipe: m.recipe });
+        walk(m.mats, m.qty * times / m.recipe.makes);
+      }
+    }
+  };
+  walk(plan.mats, crafts);
+  const up = n => Math.ceil(n - 1e-6);
+  return {
+    buy: [...need.values()].map(e => ({ id: e.id, qty: up(e.qty) })),
+    make: [...steps.values()].map(e => ({ id: e.id, recipe: e.recipe, crafts: up(e.qty / e.recipe.makes) })),
+  };
+}
+
+if (typeof module !== 'undefined') module.exports = { crafting, session };

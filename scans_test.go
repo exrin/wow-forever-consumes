@@ -69,3 +69,19 @@ func TestReadOnlyFilesTheSearchFound(t *testing.T) {
 		t.Error("read a file outside the search results")
 	}
 }
+
+func TestReadTSMNeedsAFoundScan(t *testing.T) {
+	root := t.TempDir()
+	p := write(t, root, "_forever_", "ONE", "a", 0)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(p), "TradeSkillMaster.lua"), []byte("tsm"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var s Scans
+	if _, err := s.ReadTSM(p); err == nil {
+		t.Error("read a file before the search")
+	}
+	s.Find([]string{root})
+	if b, err := s.ReadTSM(p); err != nil || string(b) != "tsm" {
+		t.Errorf("got %q, %v", b, err)
+	}
+}

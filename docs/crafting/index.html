@@ -12,7 +12,7 @@
 <header class="band top"><div class="wrap">
 <h1>AFK crafting calculator</h1>
 <p>Which engineering or alchemy craft makes the most gold per hour at your auction house, counting the time to craft it and any parts you make yourself.</p>
-<div id="status" class="banner warn">Load your Auctionator scan to see results.</div>
+<div id="status" class="banner warn">Loading prices…</div>
 </div></header>
 
 <main>
@@ -31,9 +31,10 @@
 <div><label for="budget">Gold I can spend</label><input id="budget" type="number" min="0" step="any" inputmode="decimal" placeholder="No limit"></div>
 <div><label for="share">My share of a day's sales (%)</label><input id="share" type="number" min="1" max="100" inputmode="numeric"></div>
 <div class="wide"><label for="region">Region</label><select id="region"><option value="us">US</option><option value="eu">Europe</option></select></div>
-<div class="wide"><label for="basis">Selling price to count on</label><select id="basis">
-<option value="safe">The lowest of today's, usual and average sale price</option>
-<option value="scan">Today's price</option></select></div>
+<div class="wide"><label for="basis">Prices to count on</label><select id="basis">
+<option value="swing">Buy at 7-day lows, sell at 7-day highs</option>
+<option value="safe">Today's materials, and the lowest of today's, usual and average sale price</option>
+<option value="scan">Today's prices</option></select></div>
 <div class="wide"><label for="parts">Parts like blasting powder and oils</label><select id="parts">
 <option value="best">Whichever earns more per hour</option>
 <option value="buy">Buy them, so it is one craft on repeat</option>
@@ -64,7 +65,8 @@
 </main>
 
 <footer class="band foot line"><div class="wrap">
-<p><a href="https://tradeskillmaster.com">Pricing data from TradeSkillMaster</a>. Sales per day, sale rate and average sale price are averages across every WoW Forever auction house in your region, so yours can differ. Your share of a day's sales is a guess you can change. Without TSM data, the estimate uses the same share of the usual listings. Test a craft with a small batch before you spend a lot.</p>
+<p>US PvE Horde prices come from <a href="https://forever-ah.com">Forever AH</a>, which reads Blizzard's auction house data. They are updated about once an hour. Buying at the low and selling at the high every time is a best case, so treat that profit as a goal.</p>
+<p><a href="https://tradeskillmaster.com">Pricing data from TradeSkillMaster</a>. Sales per day, sale rate and average sale price are averages across every WoW Forever auction house in your region, so yours can differ. Your share of a day's sales is a guess you can change. Without TSM data, sales are Forever AH's estimate, which counts auctions that vanish early and so includes some cancelled ones. Test a craft with a small batch before you spend a lot.</p>
 <p>Gold per hour on paper assumes you craft nonstop and everything sells. Buying a lot can push material prices up. Listing deposits aren't counted. Time is crafting only, not buying, mailing or posting.</p>
 <p>Recipes and craft times come from Wowhead's WoW Forever pages for <a href="https://www.wowhead.com/forever/spells/professions/engineering">engineering</a> and <a href="https://www.wowhead.com/forever/spells/professions/alchemy">alchemy</a>, December 2026. Alchemy skill levels are mostly from <a href="https://warcraft.wiki.gg/wiki/Forever_alchemy_recipes">Warcraft Wiki</a>. Also here: the <a id="other" href="../">raid consumables calculator</a>. This is a fan project, not affiliated with Blizzard Entertainment, Wowhead or Auctionator.</p>
 </div></footer>

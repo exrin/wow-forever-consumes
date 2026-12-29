@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { RECIPES, MATERIALS } = require('../docs/crafting/data.js');
 const { crafting, session, limit } = require('../docs/crafting/engine.js');
+const { summarize } = require('../docs/crafting/history.js');
 const { readAuctionator, readTSM, readMarket } = require('../docs/crafting/scan.js');
 
 const setup = (prices, extra) => crafting({ recipes: RECIPES, price: id => prices[id] ?? null, seconds: r => r.seconds, canMake: () => true, cut: 0.05, parts: 'best', ...extra });
@@ -115,4 +116,20 @@ test('reads TSM price files, even with commas in a name', () => {
   assert.deepEqual([m.items.get(16006).soldPerDay, m.items.get(5).marketValue], [10.413, 1]);
   assert.equal(readMarket('itemId,name,marketValue,minBuyout,recent,historical,updatedAt\n1,A,1,2,3,4,x').kind, 'realm');
   assert.equal(readMarket('AUCTIONATOR_PRICE_DATABASE = {}'), null);
+});
+
+test('prices to aim for average the daily lows and highs', () => {
+  const at = Date.UTC(2026, 11, 29), points = [];
+  // 28 days: 100 all day, 80 from 09:00 to 11:59 UTC and 130 from 23:00 to 01:59 UTC.
+  for (let h = 28 * 24 - 1; h >= 0; h--) { const t = at - h * 36e5, u = new Date(t).getUTCHours(); points.push({ at: t, price: u >= 9 && u < 12 ? 80 : u >= 23 || u < 2 ? 130 : 100 }); }
+  const s = summarize(points);
+  assert.deepEqual([s.low, s.high, s.lowDays, s.highDays, s.days], [80, 130, 7, 7, 7]);
+  assert.deepEqual([s.cheap[0], s.dear[0]], [9, 23]);
+  // One freak day changes nothing. Two lift the average, and the count of days shows it.
+  const spikes = (...at) => summarize(points.map((p, i) => ({ ...p, price: at.includes(points.length - i) ? 600 : 100 })));
+  const one = spikes(5), two = spikes(5, 30);
+  assert.deepEqual([one.low, one.high, one.highDays, one.cheap], [100, 100, 7, undefined]);
+  assert.deepEqual([two.high, two.highDays], [200, 2]);
+  // Too little history gives a current price and nothing to aim for.
+  assert.deepEqual(summarize(points.slice(-40)), { now: 130 });
 });

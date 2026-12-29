@@ -56,6 +56,8 @@ th{font-size:13px;color:var(--mute);font-weight:600}
 .gaps li{margin:4px 0}
 .foot{color:var(--mute);font-size:14px}
 [hidden]{display:none!important}
+.aims{margin-top:10px}
+.aims td{font-size:14px}
 @media(max-width:820px){.hero{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:700px){
 #rank thead{display:none}
@@ -63,4 +65,9 @@ th{font-size:13px;color:var(--mute);font-weight:600}
 #rank tr.row td{border:0;padding:0;text-align:left;font-size:14px}
 #rank tr.row td:first-child{grid-column:1/-1;font-size:16px}
 #rank tr.row td[data-l]::before{content:attr(data-l) ' ';color:var(--mute)}
-#rank tr.detail,#rank tr.detail>td{display:block}}
+#rank tr.detail,#rank tr.detail>td{display:block}
+.aims thead{display:none}
+.aims tr{display:grid;grid-template-columns:1fr 1fr;gap:2px 14px;padding:10px 0;border-bottom:1px solid var(--line)}
+.aims td{border:0;padding:0;text-align:left}
+.aims td:first-child{grid-column:1/-1;font-weight:600}
+.aims td[data-l]::before{content:attr(data-l) ' ';color:var(--mute);font-weight:400}}

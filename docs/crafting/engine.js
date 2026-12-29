@@ -9,7 +9,8 @@
 //       salePrice(id) (what the finished item sells for, price(id) if left out), cut (auction house cut, 0.05), parts: 'best' | 'buy' | 'make'
 function crafting(opts) {
   const salePrice = opts.salePrice || opts.price;
-  const byItem = new Map(opts.recipes.map(r => [r.item, r]));
+  // Something with a cooldown can't be made in quantity, so it is always bought when it is a part.
+  const byItem = new Map(opts.recipes.filter(r => !r.cooldown).map(r => [r.item, r]));
 
   // Cost of one of an item when an hour is worth `rate` per second.
   function part(id, rate, depth) {
@@ -44,7 +45,9 @@ function crafting(opts) {
     if (!c) return null;
     const sale = salePrice(r.item) * r.makes * (1 - opts.cut);
     const profit = sale - c.money;
-    return { recipe: r, sale, cost: c.money, profit, seconds: c.time, perHour: profit / c.time * 3600, mats: c.mats };
+    // span is how long until the next craft can start, which for a transmute is its cooldown.
+    const span = Math.max(c.time, r.cooldown || 0);
+    return { recipe: r, sale, cost: c.money, profit, seconds: c.time, span, perHour: profit / span * 3600, mats: c.mats };
   }
 
   // null when a price or the craft time is missing. missing() says which.
@@ -100,6 +103,8 @@ function session(plan, crafts) {
 function limit(plan, { seconds, budget, have, sellable }) {
   let best = { crafts: Math.floor(seconds / plan.seconds), by: 'time' };
   const cap = (crafts, by, id) => { if (crafts < best.crafts) best = { crafts: Math.max(0, Math.floor(crafts + 1e-6)), by, id }; };
+  // The first craft starts right away, then one more each time the cooldown ends.
+  if (plan.recipe.cooldown) cap(1 + Math.floor((seconds - plan.seconds) / plan.recipe.cooldown), 'cooldown');
   if (budget != null && plan.cost > 0) cap(budget / plan.cost, 'budget');
   // Work out what 1,000 crafts need, so parts that come several at a time are shared out.
   for (const b of session(plan, 1000).buy) if (have(b.id) != null) cap(have(b.id) / b.qty * 1000, 'materials', b.id);

@@ -1,0 +1,51 @@
+# Collects US PvE Horde prices every hour for the crafting page. They are kept on the "prices" branch, in one
+# commit that is replaced each time, so the main branch's history stays clean.
+name: prices
+on:
+  schedule:
+    - cron: '27 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [tools/prices.mjs, docs/crafting/data.js, docs/crafting/history.js, .github/workflows/prices.yml]
+  pull_request:
+    paths: [tools/prices.mjs, .github/workflows/prices.yml]
+concurrency:
+  group: prices-${{ github.event_name == 'pull_request' && 'check' || 'collect' }}
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tools/prices.mjs data --check
+  collect:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # The first run asks for every item's last 28 days, one at a time. Later runs take a minute or two.
+    timeout-minutes: 180
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the prices collected so far
+        run: |
+          mkdir data
+          if git ls-remote --exit-code origin refs/heads/prices > /dev/null; then
+            git fetch --depth=1 origin prices
+            git show FETCH_HEAD:history.json > data/history.json
+          fi
+      - run: node tools/prices.mjs data
+      - name: Publish
+        run: |
+          cd data
+          git init -q -b prices
+          git config user.name github-actions
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          printf 'US PvE Horde prices from https://forever-ah.com, collected hourly by tools/prices.mjs on the main branch.\n' > README.md
+          git add README.md history.json us-pve-horde.json
+          git commit -qm "Prices"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" prices

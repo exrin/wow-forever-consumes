@@ -4,6 +4,7 @@ const KEY = 'afkcraft-v1';
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
 // known holds the recipes ticked by hand. price (copper) and time (seconds) hold typed corrections.
+saved.basis = saved.aims ? saved.basis : 'swing'; saved.aims = true; // the 7-day prices arrived later than the other choices
 const S = { prof: saved.skill ? 'Engineering' : 'both', skill: 300, alchemy: 300, spec: '', hours: 2, cut: 5, parts: 'best', budget: '', share: 25, region: 'us', basis: 'safe', sort: 'profit', learn: false, known: {}, price: {}, time: {}, ...saved };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 
@@ -12,7 +13,7 @@ const nameOf = id => byItem.get(id)?.name || MATERIALS[id] || 'Item ' + id;
 let fromFile = false;
 const App = window.go?.main?.App;
 const unbase64 = s => Uint8Array.from(atob(s || ''), c => c.charCodeAt(0));
-let market = {}, realms = {}, scan = null, scanName = '', scanSaved = 0, chars = [], open = null;
+let week = null, market = {}, realms = {}, scan = null, scanName = '', scanSaved = 0, chars = [], open = null;
 
 function money(copper) {
   if (copper == null) return '–';
@@ -38,21 +39,34 @@ function price(id) {
   const ah = scan?.items.get(id)?.price, vendor = VENDOR[id];
   return ah == null ? vendor ?? null : vendor == null ? ah : Math.min(ah, vendor);
 }
+// week holds US PvE Horde prices and their averages over 7 days, collected hourly. It only counts for that auction house.
+const weekFits = () => !!week && S.region === 'us' && (!Object.keys(realms).length || /pve/i.test($('realm').value) && /horde/i.test($('realm').value));
+const aim = id => S.basis === 'swing' && weekFits() && week.items[id]?.low ? week.items[id] : null;
 const seconds = r => S.time[r.spell] ?? r.seconds;
 const listed = id => scan?.items.get(id)?.listed;
 const sales = id => market.region?.items.get(id);
-const usualOf = id => market.realm?.items.get(id)?.marketValue || scan?.items.get(id)?.usual || null;
+const usualOf = id => market.realm?.items.get(id)?.marketValue || (weekFits() && week.items[id]?.usual) || scan?.items.get(id)?.usual || null;
 // What a finished item is expected to sell for. Today's price can be a spike, so by default the usual price
 // and what buyers paid on average cap it.
 function salePrice(id) {
-  const p = price(id);
+  const p = price(id), a = aim(id);
+  if (a && S.price[id] == null) return a.high;
   if (p == null || S.price[id] != null || S.basis !== 'safe') return p;
   return Math.min(p, usualOf(id) || p, sales(id)?.avgSalePrice || p);
 }
-const math = (parts, prices = { price, salePrice }) => crafting({ recipes: RECIPES, ...prices, seconds, canMake: knows, cut: (+S.cut || 0) / 100, parts });
+// What to pay for a material: with the 7-day prices, what its daily lows average out to.
+function buyPrice(id) {
+  const a = aim(id);
+  return a && S.price[id] == null ? Math.min(a.low, VENDOR[id] ?? a.low) : price(id);
+}
+const math = (parts, prices = { price: buyPrice, salePrice }) => crafting({ recipes: RECIPES, ...prices, seconds, canMake: knows, cut: (+S.cut || 0) / 100, parts });
 const usualPrice = id => S.price[id] ?? VENDOR[id] ?? usualOf(id) ?? price(id);
+// How many sell per day. TSM's number is an average over the region's auction houses. Forever AH counts every auction
+// that vanishes early, and most of those look cancelled and relisted, so only a quarter are counted as sales.
+const SOLD = 0.25;
+const volumeOf = id => market.region ? sales(id)?.soldPerDay || 0 : weekFits() ? (week.items[id]?.sold || 0) * SOLD : null;
 const sessionOf = plan => {
-  const id = plan.recipe.item, volume = market.region ? sales(id)?.soldPerDay || 0 : scan.items.get(id)?.usualListed;
+  const id = plan.recipe.item, volume = volumeOf(id) ?? scan.items.get(id)?.usualListed;
   return limit(plan, {
     seconds: (+S.hours || 1) * 3600,
     budget: +S.budget > 0 ? S.budget * 10000 : null,
@@ -77,17 +91,20 @@ const percent = x => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(Math.round(x
 
 // Reasons not to trust a craft's gold per hour.
 function cautions(plan, usualMath) {
-  const out = [], x = scan.items.get(plan.recipe.item);
+  const out = [], x = scan.items.get(plan.recipe.item), a = aim(plan.recipe.item);
+  if (a && S.price[plan.recipe.item] == null && a.highDays < 3) out.push([`High on ${a.highDays} of ${a.days} days`, `Most days it never got to ${money(a.high)}. A few spikes pulled the average up.`]);
   if (S.price[plan.recipe.item] == null && x) {
     if (scan.day && x.day && x.day < scan.day) out.push([`Not listed for ${scan.day - x.day}d`, 'It was not on the auction house in your last scan. This is its last known price.']);
     const usual = usualOf(plan.recipe.item);
-    if (usual && x.price > usual * 1.5) out.push(['Price is high', `It is usually listed for about ${money(usual)}.`]);
+    if (!a && usual && x.price > usual * 1.5) out.push(['Price is high', `It is usually listed for about ${money(usual)}.`]);
     if (x.listed != null && x.listed < 3 && x.day === scan.day) out.push([`Only ${x.listed} listed`, 'One seller can set any price.']);
   }
-  const sold = sales(plan.recipe.item);
-  if (market.region && !(sold?.soldPerDay >= 1)) out.push(['Rarely sells', 'TSM sees less than one sale a day per auction house.']);
+  const sold = volumeOf(plan.recipe.item);
+  if (sold != null && !(sold >= 1)) out.push(['Rarely sells', 'Less than one a day sells on an average auction house.']);
   const steady = usualMath.bestPlan(plan.recipe);
-  if (plan.profit > 0 && steady && steady.profit <= 0) out.push(['May not last', 'It loses money at the usual prices of the item and its materials.']);
+  if (plan.profit > 0 && steady && steady.profit <= 0) out.push(a
+    ? ['Needs good timing', 'It only pays if you buy near the low and sell near the high. At average prices it loses money.', 'soft']
+    : ['May not last', 'It loses money at the usual prices of the item and its materials.']);
   for (const m of flat(plan.mats)) {
     const y = scan.items.get(m.id);
     if (S.price[m.id] != null || VENDOR[m.id] != null || !y) continue;
@@ -96,7 +113,9 @@ function cautions(plan, usualMath) {
   return out;
 }
 const flat = mats => mats.flatMap(m => m.how === 'buy' ? [m] : flat(m.mats));
-const tags = list => [...new Map(list).entries()].map(([t, why]) => `<span class="tag" title="${esc(why)}">${esc(t)}</span>`).join('');
+// Soft ones are worth knowing but don't make a craft a bad pick.
+const risks = list => list.filter(c => !c[2]);
+const tags = list => [...new Map(list.map(c => [c[0], c[1]])).entries()].map(([t, why]) => `<span class="tag" title="${esc(why)}">${esc(t)}</span>`).join('');
 const planWords = plan => {
   const made = plan.mats.filter(m => m.how === 'make').map(m => nameOf(m.id));
   return made.length ? `Make your own ${made.join(' and ')}.` : 'Buy every material and craft it on repeat.';
@@ -118,10 +137,10 @@ function render() {
     ? `Recipes TSM lists for ${c.name}: ${c.spells.size}.`
     : 'Trainer recipes up to your skill count as known. For other recipes, turn on "Show recipes I don\'t know yet" below and tick the ones you have.';
   const dated = m => new Date(m.updated).toLocaleDateString();
-  $('marketMsg').textContent = market.region ? `TSM sales data from ${dated(market.region)}${market.realm ? ` and auction house prices from ${dated(market.realm)}` : ''}.` : 'No TSM sales data loaded, so the app can\'t tell how fast things sell.';
+  $('marketMsg').textContent = weekFits() && !market.region ? '' : market.region ? `TSM sales data from ${dated(market.region)}${market.realm ? ` and auction house prices from ${dated(market.realm)}` : ''}.` : 'No TSM sales data loaded, so the app can\'t tell how fast things sell.';
   if (!scan) {
-    $('best').innerHTML = '<h2>Best craft right now</h2><p class="sub">Your answer shows here once a scan is loaded.</p>';
-    $('rank').tBodies[0].innerHTML = '<tr><td colspan="8" class="sub">No scan loaded.</td></tr>';
+    $('best').innerHTML = '<h2>Best craft right now</h2><p class="sub">Your answer shows here once prices are loaded.</p>';
+    $('rank').tBodies[0].innerHTML = '<tr><td colspan="8" class="sub">No prices loaded.</td></tr>';
     $('gaps').hidden = true;
     return;
   }
@@ -132,7 +151,7 @@ function render() {
     if (!uses(r.prof)) continue;
     const known = knows(r), pick = choose(r, maths);
     if (pick) pick.cautions = cautions(pick.plan, usualMath);
-    if (!known && pick && !r.cooldown && !pick.cautions.length && pick.run.profit > (better?.run.profit || 0)) better = pick;
+    if (!known && pick && !r.cooldown && !risks(pick.cautions).length && pick.run.profit > (better?.run.profit || 0)) better = pick;
     if (!known && !S.learn) continue;
     if (pick) rows.push({ ...pick, known });
     else gaps.push({ r, missing: maths[0].missing(r) });
@@ -152,9 +171,9 @@ const waits = r => `It can be cast again after ${r.cooldown < 5400 ? duration(r.
 function renderBest(rows, better) {
   const all = rows.filter(x => x.run.profit > 0).sort((a, b) => b.run.profit - a.run.profit);
   // A transmute takes seconds and then waits, so it is an extra and never the craft to leave running.
-  const paying = all.filter(x => !x.plan.recipe.cooldown), extra = all.find(x => x.plan.recipe.cooldown && !x.cautions.length);
+  const paying = all.filter(x => !x.plan.recipe.cooldown), extra = all.find(x => x.plan.recipe.cooldown && !risks(x.cautions).length);
   const transmute = extra ? `<p class="sub">${esc(extra.plan.recipe.name)} adds ${money(extra.run.profit)} for ${duration(extra.run.seconds)} of casting. ${esc(waits(extra.plan.recipe))}</p>` : '';
-  const top = paying.find(x => !x.cautions.length) || paying[0];
+  const top = paying.find(x => !risks(x.cautions).length) || paying[0];
   if (!top) {
     $('best').innerHTML = '<h2>Best craft right now</h2><p>Nothing you can craft on repeat makes a profit at these prices and limits.</p>' + transmute;
     return;
@@ -169,24 +188,39 @@ function renderBest(rows, better) {
 <tr><td>Profit per craft${p.recipe.makes > 1 ? ` (makes ${p.recipe.makes})` : ''}</td><td class="n">${money(p.profit)}, ${percent(p.profit / p.cost)}</td></tr>
 <tr><td>Per hour on paper</td><td class="n">${money(p.perHour)}</td></tr>
 </tbody></table>
-${market.region ? `<p class="sub">About ${volumeText(sales(p.recipe.item)?.soldPerDay || 0)} sell per day on an average auction house.</p>` : scan.items.get(p.recipe.item)?.usualListed == null ? '<p class="sub">Your scans don\'t say how many of these are usually listed, so selling isn\'t limited here.</p>' : ''}
+${aimsHtml(p)}
+${volumeOf(p.recipe.item) != null ? `<p class="sub">About ${volumeText(volumeOf(p.recipe.item))} sell per day${market.region ? ' on an average auction house' : '. This is a rough guess from auctions that vanish early'}.</p>` : scan.items.get(p.recipe.item)?.usualListed == null ? '<p class="sub">Your scans don\'t say how many of these are usually listed, so selling isn\'t limited here.</p>' : ''}
 ${transmute}
-${risky ? `<p class="sub">${esc(risky.plan.recipe.name)} shows ${money(risky.run.profit)}, but its prices look unreliable: ${esc(risky.cautions.map(c => c[1]).join(' '))}</p>` : ''}
+${risky ? `<p class="sub">${esc(risky.plan.recipe.name)} shows ${money(risky.run.profit)}, but its prices look unreliable: ${esc(risks(risky.cautions).map(c => c[1]).join(' '))}</p>` : ''}
 ${better && better.run.profit > run.profit ? `<p class="sub">Not marked as known: ${esc(better.plan.recipe.name)} would make ${money(better.run.profit)}${better.plan.recipe.spec && better.plan.recipe.spec !== S.spec ? ` (${PRONE[better.plan.recipe.spec]} only)` : ''}.</p>` : ''}
 <div class="acts"><button data-open="${p.recipe.spell}">Show materials</button></div>`;
 }
 
+// The prices to aim for, how often they came up, and when. Hours are stored in UTC and shown in local time.
+const clock = h => new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate(), h % 24)).toLocaleTimeString([], { hour: 'numeric' });
+const when = slot => slot ? `${clock(slot[0])} to ${clock(slot[0] + 3)}` : 'No clear pattern';
+function aimsHtml(p) {
+  const parts = [...new Map(flat(p.mats).map(m => [m.id, m])).values()].filter(m => aim(m.id) && VENDOR[m.id] !== m.money), out = aim(p.recipe.item);
+  if (!out) return '';
+  const row = (id, a, sell) => {
+    const now = price(id), target = sell ? salePrice(id) : buyPrice(id), good = now != null && (sell ? now >= target * 0.99 : now <= target * 1.01), slot = sell ? a.dear : a.cheap;
+    return `<tr><td>${sell ? 'Sell' : 'Buy'} ${esc(nameOf(id))}</td><td class="n" data-l="Aim for"><b>${money(target)}</b></td><td class="n ${good ? 'good' : ''}" data-l="Now">${money(now)}</td><td class="n" data-l="Reached">${sell ? a.highDays : a.lowDays} of ${a.days} days</td><td data-l="Best">${esc(when(slot))}${slot ? ` <span class="sub">${percent(slot[1] / 100)}</span>` : ''}</td></tr>`;
+  };
+  return `<div class="scroll"><table class="aims"><thead><tr><th></th><th class="n">Aim for</th><th class="n">Now</th><th class="n">Reached</th><th>Usually best</th></tr></thead><tbody>${parts.map(m => row(m.id, aim(m.id))).join('')}${row(p.recipe.item, out, true)}</tbody></table></div>
+<p class="sub">Buy prices average each day's lowest price over the last 7 days, and sell prices each day's highest. The most extreme days are left out. A price in green is good right now. Times are yours, from up to 28 days.</p>`;
+}
 const volumeText = n => n >= 10 ? Math.round(n).toLocaleString() : String(+n.toFixed(1));
 function rowHtml({ plan: p, run, known, cautions: c }) {
-  const r = p.recipe, on = open === r.spell, x = scan.items.get(r.item), usual = usualOf(r.item), sold = sales(r.item)?.soldPerDay;
+  const r = p.recipe, on = open === r.spell, x = scan.items.get(r.item), usual = usualOf(r.item), sold = volumeOf(r.item);
   return `<tr class="row" id="r${r.spell}"><td><button class="open" data-toggle="${r.spell}" aria-expanded="${on}">${esc(r.name)}</button>${r.makes > 1 ? `<span class="sub"> ×${r.makes}</span>` : ''}${known ? '' : '<span class="tag plain">Not known</span>'}${tags(c)}</td>
 <td class="n ${run.profit > 0 ? 'good' : 'bad'}" data-l="Profit">${money(run.profit)}</td><td data-l="Crafts">${run.crafts.toLocaleString()} <span class="sub">${esc(limitText(run))}</span></td><td class="n" data-l="Upfront">${money(run.upfront)}</td>
 <td class="n" data-l="Return">${percent(p.profit / p.cost)}</td><td class="n" data-l="Per hour">${money(p.perHour)}</td><td class="n" data-l="Vs usual">${x && usual ? percent(x.price / usual - 1) : '–'}</td><td class="n" data-l="Sold/day">${sold == null ? '–' : volumeText(sold)}</td></tr>${on ? detailHtml(p, run) : ''}`;
 }
 
 function historyHtml(id) {
-  const r = market.realm?.items.get(id), g = sales(id), line = (label, value) => `<tr><td>${label}</td><td class="n">${value}</td></tr>`;
-  return `<table><tbody>${line('Lowest price in your scan', money(scan.items.get(id)?.price))}
+  const r = market.realm?.items.get(id), g = sales(id), w = weekFits() && week.items[id]?.low ? week.items[id] : null, line = (label, value) => `<tr><td>${label}</td><td class="n">${value}</td></tr>`;
+  return `<table><tbody>${line('Lowest price now', money(scan.items.get(id)?.price))}
+${w ? line('Average of daily lows, 7 days', money(w.low)) + line('Average price, 7 days', money(w.usual)) + line('Average of daily highs, 7 days', money(w.high)) + (g ? '' : line('Sold per day, estimate', volumeText(w.sold * SOLD))) : ''}
 ${r ? line('Usual price, 14 days', money(r.marketValue || null)) + line('Usual price, 60 days', money(r.historical || null)) : ''}
 ${g ? line('Average sale price, region', money(g.avgSalePrice || null)) + line('Sold per day', volumeText(g.soldPerDay)) + line('Listings that sell', `${Math.round(g.saleRate * 100)}%`) : ''}</tbody></table>
 ${scansHtml(id)}`;
@@ -202,7 +236,7 @@ function scansHtml(id) {
 function detailHtml(p, run) {
   const r = p.recipe, n = Math.max(1, run.crafts), s = session(p, n), usual = math(S.parts, { price: usualPrice }).bestPlan(r);
   const ways = [['Buy the parts', 'buy'], ['Make the parts', 'make'], ['Fastest mix', 'best']].map(([label, parts]) => [label, math(parts).bestPlan(r)]).filter(x => x[1]);
-  return `<tr class="detail"><td colspan="8"><div class="cols">
+  return `<tr class="detail"><td colspan="8">${aimsHtml(p)}<div class="cols">
 <div><h3>One craft</h3><table><tbody>${p.mats.map(m => `<tr><td>${m.qty} ${esc(nameOf(m.id))} <span class="sub">${m.how === 'make' ? 'made' : VENDOR[m.id] === m.money ? 'vendor' : 'bought'}</span></td><td class="n">${money(m.money * m.qty)}</td></tr>`).join('')}
 <tr><td>Materials</td><td class="n">${money(p.cost)}</td></tr>
 <tr><td>Sells for, after the cut</td><td class="n">${money(p.sale)}</td></tr>
@@ -211,8 +245,8 @@ ${usual ? `<tr><td>Profit at usual prices</td><td class="n ${usual.profit > 0 ? 
 <tr><td>Time${p.seconds > seconds(r) ? `, with ${duration(p.seconds - seconds(r))} for parts` : ''}</td><td class="n">${duration(p.seconds)}</td></tr></tbody></table></div>
 <div><h3>Prices and sales</h3>${historyHtml(r.item)}</div>
 <div><h3>Buying or making parts</h3><table><thead><tr><th></th><th class="n">Profit</th><th class="n">Time</th><th class="n">Per hour</th><th class="n">Gold tied up per hour</th></tr></thead><tbody>${ways.map(([l, w]) => `<tr><td>${l}</td><td class="n">${money(w.profit)}</td><td class="n">${duration(w.seconds)}</td><td class="n">${money(w.perHour)}</td><td class="n">${money(w.cost / w.span * 3600)}</td></tr>`).join('')}</tbody></table><p class="sub">Per hour on paper, if everything sold.${r.cooldown ? ` ${esc(waits(r))}` : ''}</p></div>
-<div><h3>Shopping list for ${n.toLocaleString()} craft${n > 1 ? 's' : ''}</h3><table><tbody>${s.buy.map(b => `<tr><td>${b.qty.toLocaleString()} ${esc(nameOf(b.id))}${VENDOR[b.id] == null && listed(b.id) != null ? ` <span class="sub">${listed(b.id).toLocaleString()} listed</span>` : ''}</td><td class="n">${money(price(b.id) * b.qty)}</td></tr>`).join('')}
-<tr><td><b>Upfront gold</b></td><td class="n"><b>${money(s.buy.reduce((a, b) => a + price(b.id) * b.qty, 0))}</b></td></tr></tbody></table>
+<div><h3>Shopping list for ${n.toLocaleString()} craft${n > 1 ? 's' : ''}</h3><table><tbody>${s.buy.map(b => `<tr><td>${b.qty.toLocaleString()} ${esc(nameOf(b.id))}${VENDOR[b.id] == null && listed(b.id) != null ? ` <span class="sub">${listed(b.id).toLocaleString()} listed</span>` : ''}</td><td class="n">${money(buyPrice(b.id) * b.qty)}</td></tr>`).join('')}
+<tr><td><b>Upfront gold</b></td><td class="n"><b>${money(s.buy.reduce((a, b) => a + buyPrice(b.id) * b.qty, 0))}</b></td></tr></tbody></table>
 ${s.make.length ? `<p class="sub">Craft first: ${s.make.map(x => `${x.crafts.toLocaleString()} × ${esc(nameOf(x.id))}`).join(', ')}.</p>` : ''}</div>
 </div>
 <div class="edit"><div><label for="ep">Sells for, each (gold)</label><input id="ep" type="number" min="0" step="any" data-price="${r.item}" value="${+(salePrice(r.item) / 10000).toFixed(4)}"></div>
@@ -250,21 +284,32 @@ document.addEventListener('change', e => {
 for (const k of ['prof', 'skill', 'alchemy', 'spec', 'hours', 'cut', 'parts', 'budget', 'share', 'basis', 'sort', 'region']) $(k).addEventListener('change', e => {
   S[k] = k === 'budget' && !(+e.target.value > 0) ? '' : e.target.type === 'number' ? Math.max(+e.target.min, +e.target.value || +e.target.min) : e.target.value;
   e.target.value = S[k]; save(); render();
-  if (k === 'region') { market = {}; render(); findMarket(); }
+  if (k === 'region') { market = {}; scan = null; useRealm(); findMarket(); }
 });
 $('learn').addEventListener('change', e => { S.learn = e.target.checked; save(); render(); });
 $('char').addEventListener('change', e => { useChar(e.target.value); save(); render(); });
 
+// The hourly prices stand in for a scan when there is none, or when they are newer than it.
+function blend(own) {
+  const items = new Map(own?.items);
+  for (const [id, w] of Object.entries(week.items)) if (w.listed) items.set(+id, { usual: null, usualListed: null, history: [], day: own?.day || 0, ...items.get(+id), price: w.now, listed: w.listed, ...(own && { day: own.day }) });
+  return { items, day: own?.day || 0, live: true };
+}
 function useRealm() {
   scan = realms[$('realm').value] || null;
-  if (scan) {
+  if (weekFits() && (!scan || week.updated > scanSaved)) {
+    const at = new Date(week.updated);
+    $('status').className = 'banner ok';
+    $('status').textContent = `Using US PvE Horde prices from ${at.toLocaleDateString()} ${at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}, collected hourly from Forever AH${scan ? ', because they are newer than your scan' : '. Load your own scan if you play on another auction house'}.`;
+    scan = blend(scan);
+  } else if (scan) {
     const when = new Date(scanSaved);
     $('status').className = 'banner ok';
     $('status').textContent = `Using ${scanName}, ${$('realm').value}, saved ${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. ${scan.items.size.toLocaleString()} prices.`;
     // Prices typed over an older scan give way to a newer one.
     const stamp = $('realm').value + '|' + scanSaved;
     if (S.stamp !== stamp) { S.price = {}; S.stamp = stamp; save(); }
-  }
+  } else fail('Load your Auctionator scan to see results.');
   render();
 }
 function loadScan(text, name, when) {
@@ -304,6 +349,16 @@ function realmFile() {
   return type && side ? `${S.region}/realm/${type}-${side}` : null;
 }
 // The app downloads the files. TSM's site doesn't let web pages do that, so there you pick them yourself.
+// A small job in this project's repository collects the hourly prices, so visitors don't each have to ask Forever AH.
+async function findWeek() {
+  try {
+    const w = await (await fetch('https://raw.githubusercontent.com/exrin/wow-forever-consumes/prices/us-pve-horde.json')).json();
+    // Old prices are worse than none.
+    week = Date.now() - w.updated < 2 * 864e5 ? w : null;
+  } catch (e) {}
+  if (week) { if (!scan) $('scanBox').open = false; useRealm(); }
+  else if (!scan && !App) fail('The hourly prices could not be loaded. Load your Auctionator scan to see results.');
+}
 let marketRun = 0;
 async function findMarket() {
   const run = ++marketRun, site = 'https://public-data.tradeskillmaster.com/forever/', realm = realmFile();
@@ -318,7 +373,11 @@ async function findMarket() {
     if (!text || !loadMarket(text)) render();
   }
 }
-const fail = text => { $('status').className = 'banner warn'; $('status').textContent = text; };
+const fail = text => {
+  if (scan?.live) { $('autoMsg').textContent = text; return; }
+  $('status').className = 'banner warn'; $('status').textContent = text; };
+findWeek();
+setInterval(findWeek, 18e5);
 $('realm').addEventListener('change', () => { S.realm = $('realm').value; save(); useRealm(); market = {}; findMarket(); });
 $('file').addEventListener('change', async e => {
   for (const f of e.target.files) {

@@ -22,13 +22,13 @@ New scans load by themselves within about 15 seconds of a `/reload` or logging o
 
 ## AFK Crafting Calculator
 
-A second app from the same scan. It ranks engineering crafts by gold per hour, counting the craft time, the auction house cut and the time to make parts such as blasting powder. Use it at **https://exrin.github.io/wow-forever-consumes/crafting/**, or get `AFKCraftingCalculator.exe` from the [latest release](https://github.com/exrin/wow-forever-consumes/releases/latest).
+A second app from the same scan. It ranks engineering and alchemy crafts by gold per hour, counting the craft time, the auction house cut and the time to make parts such as blasting powder. Use it at **https://exrin.github.io/wow-forever-consumes/crafting/**, or get `AFKCraftingCalculator.exe` from the [latest release](https://github.com/exrin/wow-forever-consumes/releases/latest).
 
 It also shows the upfront gold each craft needs, and limits its estimate to what you can afford, what is for sale and how many are likely to sell. Sales figures are [pricing data from TradeSkillMaster](https://tradeskillmaster.com/public-data). The app downloads them. On the website you download the files yourself and pick them.
 
-If you have TradeSkillMaster, it also reads `TradeSkillMaster.lua` for your engineering skill and known recipes. Open your engineering window once with TSM on, then `/reload`. Without TSM, set your skill and tick your schematics by hand.
+If you have TradeSkillMaster, it also reads `TradeSkillMaster.lua` for your skill and known recipes. Open each profession window once with TSM on, then `/reload`. Without TSM, set your skill and tick your recipes by hand.
 
-The recipes are in `docs/crafting/data.js`. It leaves out recipes that make something you can't trade, and a few whose craft time couldn't be read.
+The recipes are in `docs/crafting/data.js`. It leaves out recipes that make something you can't trade, and a few whose craft time couldn't be read. Transmutes are capped by their cooldown and shown as an extra next to the best craft.
 
 ## What it touches
 

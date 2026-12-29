@@ -58,20 +58,21 @@ function readAuctionator(txt){const db=parseLua(txt).AUCTIONATOR_PRICE_DATABASE;
       items.set(+id,{plain,price,day,listed:listed[day]==null?null:+listed[day],usual:past.length>2?middle(past):null,usualListed:counts.length?middle(counts):null,history})}
     if(items.size)realms[realm]={items,day:newest}}
   return realms}
-// Reads characters from TradeSkillMaster.lua, if TSM is installed: engineering skill and the recipes
+// Reads characters from TradeSkillMaster.lua, if TSM is installed: profession skills and the recipes
 // each one knows. TSM only records a profession after its window has been opened.
+const PROFESSIONS=['Engineering','Alchemy'];
 function readTSM(txt){const db=parseLua(txt).TradeSkillMasterDB;if(!db)return [];const chars={};
-  const who=(name,realm)=>chars[name+'|'+realm]=chars[name+'|'+realm]||{name,realm,skill:null,spells:new Set()};
+  const who=(name,realm)=>chars[name+'|'+realm]=chars[name+'|'+realm]||{name,realm,skills:{},spells:new Set()};
   for(const[key,v]of Object.entries(db)){if(!v||typeof v!=='object')continue;
     const[scope,where,,field]=key.split('@');
     if(field==='crafts'){for(const[k,c]of Object.entries(v)){const spell=String(k).match(/\d+/)?.[0];
-        if(!spell||c?.profession!=='Engineering')continue;
+        if(!spell||!PROFESSIONS.includes(c?.profession))continue;
         for(const p of Object.keys(c.players||{}))who(p,where.replace(/^\w+ - /,'')).spells.add(+spell)}}
     else if(field==='playerProfessions'){
-      const one=(name,realm,profs)=>{if(profs?.Engineering)who(name,realm).skill=+profs.Engineering.level||null};
+      const one=(name,realm,profs)=>{for(const p of PROFESSIONS)if(+profs?.[p]?.level)who(name,realm).skills[p]=+profs[p].level};
       if(scope==='s'){const[name,,...realm]=where.split(' - ');one(name,realm.join(' - '),v)}
       else for(const[name,profs]of Object.entries(v))one(name,where.replace(/^\w+ - /,''),profs)}}
-  return Object.values(chars).filter(c=>c.skill||c.spells.size)}
+  return Object.values(chars).filter(c=>Object.keys(c.skills).length||c.spells.size)}
 // Reads one of TradeSkillMaster's public price files. The region file has sales and the realm file has prices.
 function readMarket(txt){const lines=txt.trim().split(/\r?\n/),head=lines[0].split(',');
   if(head[0]!=='itemId'||head[1]!=='name')return null;

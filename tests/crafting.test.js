@@ -8,8 +8,8 @@ const setup = (prices, extra) => crafting({ recipes: RECIPES, price: id => price
 const recipe = name => RECIPES.find(r => r.name === name);
 
 test('every recipe is complete and appears once', () => {
-  const items = new Set(RECIPES.map(r => r.item));
-  assert.equal(items.size, RECIPES.length);
+  const repeat = RECIPES.filter(r => !r.cooldown), items = new Set(repeat.map(r => r.item));
+  assert.equal(items.size, repeat.length);
   assert.equal(new Set(RECIPES.map(r => r.spell)).size, RECIPES.length);
   for (const r of RECIPES) for (const m of r.mats) assert.ok(items.has(m.id) || MATERIALS[m.id], `${r.name} uses unnamed item ${m.id}`);
 });
@@ -63,6 +63,24 @@ test('a session stops at the tightest limit', () => {
   assert.deepEqual([r.upfront, r.profit, r.seconds], [4000, 15000, 80]);
 });
 
+test('a transmute waits for its cooldown and is never made as a part', () => {
+  const p = setup({ 3577: 10000, 3575: 1000 }).bestPlan(recipe('Transmute: Iron to Gold'));
+  assert.equal(p.perHour, 8500);
+  const run = seconds => { const r = limit(p, { seconds, budget: null, have: () => null, sellable: null }); return [r.crafts, r.by]; };
+  assert.deepEqual([run(1800), run(7200), run(7230)], [[1, 'cooldown'], [2, 'cooldown'], [3, 'cooldown']]);
+  // Arcanite Converter needs Arcanite Bars. Without a bar price it can't be ranked, though the bar can be transmuted.
+  const m = setup({ 12359: 100, 12363: 100 });
+  assert.ok(m.missing(RECIPES.find(r => r.item === 16006)).some(x => x.id === 12360));
+});
+
+test('engineering can use parts made with alchemy', () => {
+  const r = RECIPES.find(x => x.prof === 'Engineering' && x.mats.some(m => m.id === 9061));
+  const prices = Object.fromEntries(r.mats.map(m => [m.id, 5000]));
+  Object.assign(prices, { [r.item]: 100000, 9061: null, 4625: 100, 9260: 100, 3372: 40 });
+  assert.ok(setup(prices).bestPlan(r));
+  assert.equal(setup(prices, { canMake: x => x.prof === 'Engineering' }).bestPlan(r), null);
+});
+
 test('reads plain and packed Auctionator realms', () => {
   // {"10507": {"m": 1000}} in CBOR, with byte string keys as the addon writes them.
   const packed = '\\161\\069' + '10507' + '\\161\\065m\\025\\003\\232';
@@ -82,12 +100,12 @@ test('reads plain and packed Auctionator realms', () => {
 
 test('reads known recipes and skill from TSM', () => {
   const lua = `TradeSkillMasterDB = {
-["f@Horde - Realm@internalData@crafts"] = {[12586] = {["profession"] = "Engineering", ["players"] = {["Ann"] = true}}, [1] = {["profession"] = "Alchemy", ["players"] = {["Bob"] = true}}},
-["s@Ann - Horde - Realm@internalData@playerProfessions"] = {["Engineering"] = {["level"] = 290}},
+["f@Horde - Realm@internalData@crafts"] = {[12586] = {["profession"] = "Engineering", ["players"] = {["Ann"] = true}}, [2329] = {["profession"] = "Alchemy", ["players"] = {["Ann"] = true}}, [1] = {["profession"] = "Cooking", ["players"] = {["Bob"] = true}}},
+["s@Ann - Horde - Realm@internalData@playerProfessions"] = {["Engineering"] = {["level"] = 290}, ["Alchemy"] = {["level"] = 120}, ["Cooking"] = {["level"] = 5}},
 }`;
   const [c, ...rest] = readTSM(lua);
   assert.equal(rest.length, 0);
-  assert.deepEqual([c.name, c.skill, [...c.spells]], ['Ann', 290, [12586]]);
+  assert.deepEqual([c.name, c.skills, [...c.spells].sort()], ['Ann', { Engineering: 290, Alchemy: 120 }, [12586, 2329]]);
 });
 
 test('reads TSM price files, even with commas in a name', () => {

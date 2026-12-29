@@ -3,11 +3,11 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const KEY = 'afkcraft-v1';
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
-// known holds the schematics ticked by hand. price (copper) and time (seconds) hold typed corrections.
-const S = { skill: 300, spec: '', hours: 2, cut: 5, parts: 'best', budget: '', share: 25, region: 'us', basis: 'safe', sort: 'profit', learn: false, known: {}, price: {}, time: {}, ...saved };
+// known holds the recipes ticked by hand. price (copper) and time (seconds) hold typed corrections.
+const S = { prof: saved.skill ? 'Engineering' : 'both', skill: 300, alchemy: 300, spec: '', hours: 2, cut: 5, parts: 'best', budget: '', share: 25, region: 'us', basis: 'safe', sort: 'profit', learn: false, known: {}, price: {}, time: {}, ...saved };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 
-const byItem = new Map(RECIPES.map(r => [r.item, r]));
+const byItem = new Map(RECIPES.filter(r => !r.cooldown).map(r => [r.item, r]));
 const nameOf = id => byItem.get(id)?.name || MATERIALS[id] || 'Item ' + id;
 let fromFile = false;
 const App = window.go?.main?.App;
@@ -23,9 +23,11 @@ function money(copper) {
 const duration = s => s < 90 ? `${+s.toFixed(1)} sec` : s < 5400 ? `${+(s / 60).toFixed(1)} min` : `${+(s / 3600).toFixed(1)} hr`;
 
 const char = () => chars.find(c => c.name + '|' + c.realm === S.char);
-const skill = () => char()?.skill || +S.skill || 300;
+const HAND = { Engineering: 'skill', Alchemy: 'alchemy' }, PRONE = { goblin: 'Goblin', gnome: 'Gnomish' };
+const uses = prof => S.prof === 'both' || S.prof === prof;
+const skill = prof => char()?.skills[prof] || +S[HAND[prof]] || 300;
 function knows(r) {
-  if (r.skill > skill() || (r.spec && r.spec !== S.spec)) return false;
+  if (!uses(r.prof) || r.skill > skill(r.prof) || (r.spec && r.spec !== S.spec)) return false;
   const c = char();
   if (c?.spells.has(r.spell)) return true;
   return r.source === 'T' || !!S.known[r.spell];
@@ -69,7 +71,7 @@ function choose(r, maths) {
   }
   return top;
 }
-const LIMITS = { time: () => 'your time', budget: () => 'your gold', sales: () => 'likely sales', materials: run => `${nameOf(run.id)} for sale` };
+const LIMITS = { time: () => 'your time', cooldown: () => 'its cooldown', budget: () => 'your gold', sales: () => 'likely sales', materials: run => `${nameOf(run.id)} for sale` };
 const limitText = run => LIMITS[run.by](run);
 const percent = x => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(Math.round(x * 100)).toLocaleString()}%`;
 
@@ -102,15 +104,19 @@ const planWords = plan => {
 
 function render() {
   $('charWrap').hidden = !chars.length;
-  $('char').innerHTML = '<option value="">Set by hand</option>' + chars.map(c => `<option value="${esc(c.name + '|' + c.realm)}">${esc(c.name)}${c.skill ? `, engineering ${c.skill}` : ''}</option>`).join('');
+  $('char').innerHTML = '<option value="">Set by hand</option>' + chars.map(c => `<option value="${esc(c.name + '|' + c.realm)}">${esc(c.name)}${Object.entries(c.skills).map(([p, n]) => `, ${p.toLowerCase()} ${n}`).join('')}</option>`).join('');
   $('char').value = char() ? S.char : '';
-  $('skill').value = skill(); $('skill').disabled = !!char()?.skill;
-  for (const k of ['spec', 'hours', 'cut', 'parts', 'budget', 'share', 'basis', 'sort', 'region']) if (document.activeElement !== $(k)) $(k).value = S[k];
+  for (const [prof, id] of Object.entries(HAND)) {
+    $(id).value = skill(prof); $(id).disabled = !!char()?.skills[prof];
+    $(id).parentElement.hidden = !uses(prof);
+  }
+  $('spec').parentElement.hidden = !uses('Engineering');
+  for (const k of ['prof', 'spec', 'hours', 'cut', 'parts', 'budget', 'share', 'basis', 'sort', 'region']) if (document.activeElement !== $(k)) $(k).value = S[k];
   $('learn').checked = S.learn;
   const c = char();
   $('knownMsg').textContent = c?.spells.size
-    ? `Engineering recipes TSM lists for ${c.name}: ${c.spells.size}.`
-    : 'Trainer recipes up to your skill count as known. For schematics, turn on "Show recipes I don\'t know yet" below and tick the ones you have.';
+    ? `Recipes TSM lists for ${c.name}: ${c.spells.size}.`
+    : 'Trainer recipes up to your skill count as known. For other recipes, turn on "Show recipes I don\'t know yet" below and tick the ones you have.';
   const dated = m => new Date(m.updated).toLocaleDateString();
   $('marketMsg').textContent = market.region ? `TSM sales data from ${dated(market.region)}${market.realm ? ` and auction house prices from ${dated(market.realm)}` : ''}.` : 'No TSM sales data loaded, so the app can\'t tell how fast things sell.';
   if (!scan) {
@@ -123,9 +129,10 @@ function render() {
   const usualMath = math(S.parts, { price: usualPrice }), rows = [], gaps = [];
   let better = null;
   for (const r of RECIPES) {
+    if (!uses(r.prof)) continue;
     const known = knows(r), pick = choose(r, maths);
     if (pick) pick.cautions = cautions(pick.plan, usualMath);
-    if (!known && pick && !pick.cautions.length && pick.run.profit > (better?.run.profit || 0)) better = pick;
+    if (!known && pick && !r.cooldown && !pick.cautions.length && pick.run.profit > (better?.run.profit || 0)) better = pick;
     if (!known && !S.learn) continue;
     if (pick) rows.push({ ...pick, known });
     else gaps.push({ r, missing: maths[0].missing(r) });
@@ -141,11 +148,15 @@ function render() {
     : `no price for ${esc(nameOf(x.id))}`).join(', ')}</li>`).join('');
 }
 
+const waits = r => `It can be cast again after ${r.cooldown < 5400 ? duration(r.cooldown) : `${Math.round(r.cooldown / 3600)} hr`} and needs a Philosopher's Stone.`;
 function renderBest(rows, better) {
-  const paying = rows.filter(x => x.run.profit > 0).sort((a, b) => b.run.profit - a.run.profit);
+  const all = rows.filter(x => x.run.profit > 0).sort((a, b) => b.run.profit - a.run.profit);
+  // A transmute takes seconds and then waits, so it is an extra and never the craft to leave running.
+  const paying = all.filter(x => !x.plan.recipe.cooldown), extra = all.find(x => x.plan.recipe.cooldown && !x.cautions.length);
+  const transmute = extra ? `<p class="sub">${esc(extra.plan.recipe.name)} adds ${money(extra.run.profit)} for ${duration(extra.run.seconds)} of casting. ${esc(waits(extra.plan.recipe))}</p>` : '';
   const top = paying.find(x => !x.cautions.length) || paying[0];
   if (!top) {
-    $('best').innerHTML = '<h2>Best craft right now</h2><p>Nothing you can craft makes a profit at these prices and limits.</p>';
+    $('best').innerHTML = '<h2>Best craft right now</h2><p>Nothing you can craft on repeat makes a profit at these prices and limits.</p>' + transmute;
     return;
   }
   const { plan: p, run } = top, risky = paying[0] !== top ? paying[0] : null;
@@ -159,8 +170,9 @@ function renderBest(rows, better) {
 <tr><td>Per hour on paper</td><td class="n">${money(p.perHour)}</td></tr>
 </tbody></table>
 ${market.region ? `<p class="sub">About ${volumeText(sales(p.recipe.item)?.soldPerDay || 0)} sell per day on an average auction house.</p>` : scan.items.get(p.recipe.item)?.usualListed == null ? '<p class="sub">Your scans don\'t say how many of these are usually listed, so selling isn\'t limited here.</p>' : ''}
+${transmute}
 ${risky ? `<p class="sub">${esc(risky.plan.recipe.name)} shows ${money(risky.run.profit)}, but its prices look unreliable: ${esc(risky.cautions.map(c => c[1]).join(' '))}</p>` : ''}
-${better && better.run.profit > run.profit ? `<p class="sub">Not marked as known: ${esc(better.plan.recipe.name)} would make ${money(better.run.profit)}${better.plan.recipe.spec && better.plan.recipe.spec !== S.spec ? ` (${better.plan.recipe.spec === 'gnome' ? 'Gnomish' : 'Goblin'} only)` : ''}.</p>` : ''}
+${better && better.run.profit > run.profit ? `<p class="sub">Not marked as known: ${esc(better.plan.recipe.name)} would make ${money(better.run.profit)}${better.plan.recipe.spec && better.plan.recipe.spec !== S.spec ? ` (${PRONE[better.plan.recipe.spec]} only)` : ''}.</p>` : ''}
 <div class="acts"><button data-open="${p.recipe.spell}">Show materials</button></div>`;
 }
 
@@ -198,7 +210,7 @@ function detailHtml(p, run) {
 ${usual ? `<tr><td>Profit at usual prices</td><td class="n ${usual.profit > 0 ? '' : 'bad'}">${money(usual.profit)}</td></tr>` : ''}
 <tr><td>Time${p.seconds > seconds(r) ? `, with ${duration(p.seconds - seconds(r))} for parts` : ''}</td><td class="n">${duration(p.seconds)}</td></tr></tbody></table></div>
 <div><h3>Prices and sales</h3>${historyHtml(r.item)}</div>
-<div><h3>Buying or making parts</h3><table><thead><tr><th></th><th class="n">Profit</th><th class="n">Time</th><th class="n">Per hour</th><th class="n">Gold tied up per hour</th></tr></thead><tbody>${ways.map(([l, w]) => `<tr><td>${l}</td><td class="n">${money(w.profit)}</td><td class="n">${duration(w.seconds)}</td><td class="n">${money(w.perHour)}</td><td class="n">${money(w.cost / w.seconds * 3600)}</td></tr>`).join('')}</tbody></table><p class="sub">Per hour on paper, if everything sold.</p></div>
+<div><h3>Buying or making parts</h3><table><thead><tr><th></th><th class="n">Profit</th><th class="n">Time</th><th class="n">Per hour</th><th class="n">Gold tied up per hour</th></tr></thead><tbody>${ways.map(([l, w]) => `<tr><td>${l}</td><td class="n">${money(w.profit)}</td><td class="n">${duration(w.seconds)}</td><td class="n">${money(w.perHour)}</td><td class="n">${money(w.cost / w.span * 3600)}</td></tr>`).join('')}</tbody></table><p class="sub">Per hour on paper, if everything sold.${r.cooldown ? ` ${esc(waits(r))}` : ''}</p></div>
 <div><h3>Shopping list for ${n.toLocaleString()} craft${n > 1 ? 's' : ''}</h3><table><tbody>${s.buy.map(b => `<tr><td>${b.qty.toLocaleString()} ${esc(nameOf(b.id))}${VENDOR[b.id] == null && listed(b.id) != null ? ` <span class="sub">${listed(b.id).toLocaleString()} listed</span>` : ''}</td><td class="n">${money(price(b.id) * b.qty)}</td></tr>`).join('')}
 <tr><td><b>Upfront gold</b></td><td class="n"><b>${money(s.buy.reduce((a, b) => a + price(b.id) * b.qty, 0))}</b></td></tr></tbody></table>
 ${s.make.length ? `<p class="sub">Craft first: ${s.make.map(x => `${x.crafts.toLocaleString()} × ${esc(nameOf(x.id))}`).join(', ')}.</p>` : ''}</div>
@@ -206,7 +218,7 @@ ${s.make.length ? `<p class="sub">Craft first: ${s.make.map(x => `${x.crafts.toL
 <div class="edit"><div><label for="ep">Sells for, each (gold)</label><input id="ep" type="number" min="0" step="any" data-price="${r.item}" value="${+(salePrice(r.item) / 10000).toFixed(4)}"></div>
 <div><label for="et">Craft time (sec)</label><input id="et" type="number" min="0.1" step="any" data-time="${r.spell}" value="${seconds(r)}"></div>
 ${S.price[r.item] != null || S.time[r.spell] != null ? `<button data-reset="${r.spell}">Undo my changes</button>` : ''}
-${r.source === 'S' && !char()?.spells.has(r.spell) ? `<label class="check"><input type="checkbox" data-known="${r.spell}" ${S.known[r.spell] ? 'checked' : ''}> I know this schematic</label>` : ''}
+${r.source === 'S' && !char()?.spells.has(r.spell) ? `<label class="check"><input type="checkbox" data-known="${r.spell}" ${S.known[r.spell] ? 'checked' : ''}> I know this recipe</label>` : ''}
 <a href="https://www.wowhead.com/forever/spell=${r.spell}" target="_blank" rel="noopener">Recipe on Wowhead</a></div></td></tr>`;
 }
 
@@ -235,13 +247,13 @@ document.addEventListener('change', e => {
   // Redraw after the browser has moved the focus, so a Tab or a click still lands.
   setTimeout(() => { const id = document.activeElement?.id; render(); if (id) $(id)?.focus({ preventScroll: true }); });
 });
-for (const k of ['skill', 'spec', 'hours', 'cut', 'parts', 'budget', 'share', 'basis', 'sort', 'region']) $(k).addEventListener('change', e => {
+for (const k of ['prof', 'skill', 'alchemy', 'spec', 'hours', 'cut', 'parts', 'budget', 'share', 'basis', 'sort', 'region']) $(k).addEventListener('change', e => {
   S[k] = k === 'budget' && !(+e.target.value > 0) ? '' : e.target.type === 'number' ? Math.max(+e.target.min, +e.target.value || +e.target.min) : e.target.value;
   e.target.value = S[k]; save(); render();
   if (k === 'region') { market = {}; render(); findMarket(); }
 });
 $('learn').addEventListener('change', e => { S.learn = e.target.checked; save(); render(); });
-$('char').addEventListener('change', e => { S.char = e.target.value; save(); render(); });
+$('char').addEventListener('change', e => { useChar(e.target.value); save(); render(); });
 
 function useRealm() {
   scan = realms[$('realm').value] || null;
@@ -268,9 +280,15 @@ function loadScan(text, name, when) {
   findMarket();
   return true;
 }
+// Picking a character also picks the professions TSM has seen on it.
+function useChar(id) {
+  S.char = id;
+  const have = Object.keys(char()?.skills || {});
+  if (have.length) S.prof = have.length > 1 ? 'both' : have[0];
+}
 function loadTSM(text) {
   chars = readTSM(text).sort((a, b) => b.spells.size - a.spells.size);
-  if (S.char == null && chars.length) S.char = chars[0].name + '|' + chars[0].realm;
+  if (S.char == null && chars.length) useChar(chars[0].name + '|' + chars[0].realm);
   render();
 }
 function loadMarket(text) {

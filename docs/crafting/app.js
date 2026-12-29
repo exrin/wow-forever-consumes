@@ -61,8 +61,10 @@ function buyPrice(id) {
 }
 const math = (parts, prices = { price: buyPrice, salePrice }) => crafting({ recipes: RECIPES, ...prices, seconds, canMake: knows, cut: (+S.cut || 0) / 100, parts });
 const usualPrice = id => S.price[id] ?? VENDOR[id] ?? usualOf(id) ?? price(id);
-// How many sell per day. TSM's number is an average over the region's auction houses.
-const volumeOf = id => market.region ? sales(id)?.soldPerDay || 0 : weekFits() ? week.items[id]?.sold || 0 : null;
+// How many sell per day. TSM's number is an average over the region's auction houses. Forever AH counts every auction
+// that vanishes early, and most of those look cancelled and relisted, so only a quarter are counted as sales.
+const SOLD = 0.25;
+const volumeOf = id => market.region ? sales(id)?.soldPerDay || 0 : weekFits() ? (week.items[id]?.sold || 0) * SOLD : null;
 const sessionOf = plan => {
   const id = plan.recipe.item, volume = volumeOf(id) ?? scan.items.get(id)?.usualListed;
   return limit(plan, {
@@ -187,7 +189,7 @@ function renderBest(rows, better) {
 <tr><td>Per hour on paper</td><td class="n">${money(p.perHour)}</td></tr>
 </tbody></table>
 ${aimsHtml(p)}
-${volumeOf(p.recipe.item) != null ? `<p class="sub">About ${volumeText(volumeOf(p.recipe.item))} sell per day${market.region ? ' on an average auction house' : ', an estimate from auctions that vanish early'}.</p>` : scan.items.get(p.recipe.item)?.usualListed == null ? '<p class="sub">Your scans don\'t say how many of these are usually listed, so selling isn\'t limited here.</p>' : ''}
+${volumeOf(p.recipe.item) != null ? `<p class="sub">About ${volumeText(volumeOf(p.recipe.item))} sell per day${market.region ? ' on an average auction house' : '. This is a rough guess from auctions that vanish early'}.</p>` : scan.items.get(p.recipe.item)?.usualListed == null ? '<p class="sub">Your scans don\'t say how many of these are usually listed, so selling isn\'t limited here.</p>' : ''}
 ${transmute}
 ${risky ? `<p class="sub">${esc(risky.plan.recipe.name)} shows ${money(risky.run.profit)}, but its prices look unreliable: ${esc(risks(risky.cautions).map(c => c[1]).join(' '))}</p>` : ''}
 ${better && better.run.profit > run.profit ? `<p class="sub">Not marked as known: ${esc(better.plan.recipe.name)} would make ${money(better.run.profit)}${better.plan.recipe.spec && better.plan.recipe.spec !== S.spec ? ` (${PRONE[better.plan.recipe.spec]} only)` : ''}.</p>` : ''}
@@ -218,7 +220,7 @@ function rowHtml({ plan: p, run, known, cautions: c }) {
 function historyHtml(id) {
   const r = market.realm?.items.get(id), g = sales(id), w = weekFits() && week.items[id]?.low ? week.items[id] : null, line = (label, value) => `<tr><td>${label}</td><td class="n">${value}</td></tr>`;
   return `<table><tbody>${line('Lowest price now', money(scan.items.get(id)?.price))}
-${w ? line('Average of daily lows, 7 days', money(w.low)) + line('Average price, 7 days', money(w.usual)) + line('Average of daily highs, 7 days', money(w.high)) + (g ? '' : line('Sold per day, estimate', volumeText(w.sold))) : ''}
+${w ? line('Average of daily lows, 7 days', money(w.low)) + line('Average price, 7 days', money(w.usual)) + line('Average of daily highs, 7 days', money(w.high)) + (g ? '' : line('Sold per day, estimate', volumeText(w.sold * SOLD))) : ''}
 ${r ? line('Usual price, 14 days', money(r.marketValue || null)) + line('Usual price, 60 days', money(r.historical || null)) : ''}
 ${g ? line('Average sale price, region', money(g.avgSalePrice || null)) + line('Sold per day', volumeText(g.soldPerDay)) + line('Listings that sell', `${Math.round(g.saleRate * 100)}%`) : ''}</tbody></table>
 ${scansHtml(id)}`;
@@ -354,7 +356,7 @@ async function findWeek() {
     // Old prices are worse than none.
     week = Date.now() - w.updated < 2 * 864e5 ? w : null;
   } catch (e) {}
-  if (week) useRealm();
+  if (week) { if (!scan) $('scanBox').open = false; useRealm(); }
   else if (!scan && !App) fail('The hourly prices could not be loaded. Load your Auctionator scan to see results.');
 }
 let marketRun = 0;
